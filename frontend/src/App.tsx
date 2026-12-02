@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import Editor from '@monaco-editor/react'
+import CodeEditor from './CodeEditor'
 import ReactMarkdown from 'react-markdown'
 import { api, ApiError, type Files, type Job, type Problem, type ProblemSummary, type Submission } from './api'
 
@@ -234,16 +234,11 @@ export default function App() {
                     <button key={name} type="button" role="tab" aria-selected={activeFile === name} onClick={() => setActiveFile(name)}>{name}</button>
                   ))}
                 </div>
-                <div className="editor-frame" data-testid="code-editor">
-                  <Editor
-                    path={activeFile}
-                    language="python"
-                    theme="vs-dark"
-                    value={files[activeFile]}
-                    onChange={(value) => setFiles((current) => ({ ...current, [activeFile]: value ?? '' }))}
-                    options={{ minimap: { enabled: false }, fontSize: 14, automaticLayout: true, ariaLabel: `${activeFile} code editor` }}
-                  />
-                </div>
+                <CodeEditor
+                  path={activeFile}
+                  value={files[activeFile]}
+                  onChange={(value) => setFiles((current) => ({ ...current, [activeFile]: value }))}
+                />
                 <div className="toolbar">
                   <span className="save-state" data-testid="save-state">{dirty ? 'Unsaved changes' : `Saved · revision ${revision}`}</span>
                   <button type="button" className="secondary" onClick={reloadWorkspace} disabled={busy}>Reload workspace</button>

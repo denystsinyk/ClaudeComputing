@@ -58,6 +58,11 @@ pre { overflow: auto; padding: 12px; border-radius: 6px; background: #0a1221; co
 .file-tabs button { padding: 10px 16px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #aab9ce; }
 .file-tabs button[aria-selected="true"] { border-bottom-color: #7caeff; color: white; background: #1a2740; }
 .editor-frame { height: min(54vh, 580px); min-height: 300px; padding: 8px 0; background: #1e1e1e; }
+.editor-settings { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 8px 16px; background: #111a2c; color: #aab9ce; font-size: .8rem; }
+.vim-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.vim-toggle input { min-height: auto; margin: 0; accent-color: #77a9ff; }
+.vim-status { min-height: 28px; padding: 4px 16px; background: #1a2740; color: #c5dcff; font: .85rem ui-monospace, monospace; }
+.vim-status input { min-height: 24px; padding: 2px 6px; font: inherit; }
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-block: 1px solid #25304a; }
 .save-state { margin-right: auto; color: #b9c7dc; font-size: .83rem; }
 .output-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 16px 24px 32px; }

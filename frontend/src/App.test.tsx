@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from './App'
 
+vi.mock('monaco-vim', () => ({ initVimMode: vi.fn() }))
+
 vi.mock('@monaco-editor/react', () => ({
   default: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
     <textarea aria-label="Code" value={value} onChange={(event) => onChange(event.target.value)} />
