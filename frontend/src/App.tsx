@@ -24,7 +24,7 @@ const generationErrors: Record<string, string> = {
   gemini_invalid_key: 'Gemini rejected your key. Replace it and try again.',
   gemini_project_unavailable: 'Google denied inference for this project. Check its verification, free-tier eligibility, and key status in AI Studio.',
   gemini_model_unavailable: 'The configured Gemini model is not available to this project through the API. Check your project and model access in Google AI Studio.',
-  gemini_payment_required: 'Google requires billing for this project or model. Check your AI Studio project; SudoSolver has not enabled billing.',
+  gemini_payment_required: 'Google returned HTTP 402 (payment required). Check which AI Studio project owns this key and whether it is Free tier or a paid/prepay project with no credits. You do not need to enable billing in SudoSolver.',
   gemini_rate_limited: 'Gemini free-tier limit reached. Check AI Studio limits and try again later.',
   gemini_service_unavailable: 'Gemini returned a temporary server error. Try again later.',
   gemini_connection_error: 'The API server could not connect to Gemini. Check its network and TLS configuration.',
