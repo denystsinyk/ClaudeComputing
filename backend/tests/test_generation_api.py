@@ -202,6 +202,27 @@ def test_gemini_key_and_provider_are_isolated(system):
     assert call(api, "POST", "/problems/generate", {**OPTIONS, "provider": "unknown"}).status == 400
 
 
+def test_groq_key_and_job_are_isolated(system):
+    api, keys, _, openai, _, scheduler = system
+    groq = FakeProvider()
+    api.generation.providers["groq"] = groq
+    assert call(api, "PUT", "/settings/keys/groq", {"key": "groq-test"}).status == 200
+    assert call(api, "GET", "/settings/keys/gemini").payload == {"connected": False}
+    assert call(api, "GET", "/settings/keys/openai").payload == {"connected": False}
+    response = call(api, "POST", "/problems/generate", {**OPTIONS, "provider": "groq"})
+    assert response.status == 202
+    scheduler.run_next()
+    job = call(api, "GET", f"/jobs/{response.payload['jobId']}").payload
+    assert job["status"] == "COMPLETED"
+    assert job["provider"] == "groq"
+    assert groq.calls[0][0] == "groq-test"
+    assert openai.calls == []
+    assert "groq-test" not in json.dumps(job)
+    assert call(api, "GET", f"/jobs/{response.payload['jobId']}", token="bob-token").status == 404
+    assert call(api, "DELETE", "/settings/keys/groq").payload == {"connected": False}
+    assert call(api, "POST", "/problems/generate", {**OPTIONS, "provider": "groq"}).payload["error"]["code"] == "groq_key_required"
+
+
 @pytest.mark.skipif(os.environ.get("SUDOSOLVER_DOCKER_TEST") != "1", reason="opt-in Docker integration")
 def test_api_to_docker_to_private_catalog(system):
     api, keys, _, _, _, scheduler = system

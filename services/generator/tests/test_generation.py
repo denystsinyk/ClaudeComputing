@@ -12,7 +12,7 @@ from backend.problem_packages import PackageError
 from backend.jobs import LocalDockerExecutor
 from services.generator.contracts import GenerationRequest
 from services.generator.package import GeneratedPackage
-from services.generator.provider import GeminiProvider, OpenAIProvider, ProviderError
+from services.generator.provider import GeminiProvider, GroqProvider, OpenAIProvider, ProviderError
 from services.generator.validation import PackageValidator, ValidationError
 from services.runner.runner import process_archive
 
@@ -182,3 +182,53 @@ def test_gemini_transport_failures_are_categorized_without_details(monkeypatch, 
         GeminiProvider().generate("gemini-test", GenerationRequest.parse({"provider": "gemini"}))
     assert failure.value.code == code
     assert "private" not in str(failure.value)
+
+
+def test_groq_adapter_uses_free_model_json_mode_and_bounded_output(monkeypatch):
+    calls = []
+
+    def fake_urlopen(call, timeout):
+        calls.append((call, timeout))
+        return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop", "message": {
+            "content": json.dumps(package_data())
+        }}]}).encode())
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", fake_urlopen)
+    request = GenerationRequest.parse({"provider": "groq", "topic": "systems_concepts"})
+    result = GroqProvider().generate("groq-test", request)
+    assert result["title"] == "Build a cache"
+    call, timeout = calls[0]
+    assert call.full_url == "https://api.groq.com/openai/v1/chat/completions"
+    assert call.get_header("Authorization") == "Bearer groq-test"
+    assert timeout == 90
+    payload = json.loads(call.data)
+    assert payload["model"] == "openai/gpt-oss-120b"
+    assert payload["response_format"] == {"type": "json_object"}
+    assert payload["max_tokens"] == 5500
+    assert "groq-test" not in json.dumps(payload)
+    assert request.resolved().provider == "groq"
+
+
+@pytest.mark.parametrize("status,code", [
+    (400, "groq_request_rejected"), (401, "groq_invalid_key"),
+    (404, "groq_model_unavailable"), (429, "groq_rate_limited"),
+    (503, "groq_unavailable"),
+])
+def test_groq_http_failures_are_safe(monkeypatch, status, code):
+    def rejected(call, timeout):
+        raise urllib.error.HTTPError(call.full_url, status, "private provider response", {}, None)
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", rejected)
+    with pytest.raises(ProviderError) as failure:
+        GroqProvider().generate("groq-test", GenerationRequest.parse({"provider": "groq"}))
+    assert failure.value.code == code
+    assert "private" not in str(failure.value)
+
+
+def test_groq_rejects_truncated_response(monkeypatch):
+    def truncated(call, timeout):
+        return io.BytesIO(b'{"choices":[{"finish_reason":"length","message":{"content":"{}"}}]}')
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", truncated)
+    with pytest.raises(ProviderError, match="groq_invalid_response"):
+        GroqProvider().generate("groq-test", GenerationRequest.parse({"provider": "groq"}))
