@@ -4,7 +4,7 @@
 
 ## Overview
 
-SudoSolver is an invite-only browser app for practicing practical Python software engineering interviews. Users can browse prebuilt problems or generate new ones with their own OpenAI API key, edit multiple files, run visible tests, submit against hidden tests, and resume saved work. The provider boundary permits later integrations.
+SudoSolver is an invite-only browser app for practicing practical Python software engineering interviews. Users can browse prebuilt problems or generate new ones with their own OpenAI or Gemini API key, edit multiple files, run visible tests, submit against hidden tests, and resume saved work.
 
 ## System design
 
@@ -16,7 +16,7 @@ flowchart TD
     API <--> Files[(Private S3: problems, code, results)]
     API --> GenQ[SQS: generation]
     GenQ --> Gen[Generation Lambda]
-    Gen --> LLM[OpenAI]
+    Gen --> LLM[OpenAI / Gemini]
     Gen -->|private validation job| Runner
     Gen --> Files
     API --> ExecQ[SQS: execution]
@@ -37,13 +37,13 @@ The browser polls `GET /jobs/{id}` for asynchronous generation and execution res
 | --- | --- |
 | **Frontend** | React/Monaco editor, file navigation, generation form, job polling, and result display. |
 | **API** | Authentication/authorization, workspaces, problems, job creation, and submissions. |
-| **Generator** | Calls OpenAI, validates the response via an isolated runner, and packages generated problems. |
+| **Generator** | Calls the selected provider, validates the response via an isolated runner, and packages generated problems. |
 | **Runner** | Runs Python/pytest in a short-lived container and writes structured test results. |
 | **Infrastructure** | Terraform for AWS resources; GitHub Actions for builds and manual deployment. |
 
 ## Core flows
 
-**Generate problem:** Frontend → API → bounded generation SQS → generation Lambda → OpenAI → isolated runner validation → private problem package in S3 + owner metadata in DynamoDB → job status polled by frontend. At most one automatic package repair is attempted. Publish only after validation succeeds and make job transitions/publication idempotent across delivery retries.
+**Generate problem:** Frontend → API → bounded generation SQS → generation Lambda → selected provider (OpenAI/Gemini) → isolated runner validation → private problem package in S3 + owner metadata in DynamoDB → job status polled by frontend. At most one automatic package repair is attempted. Publish only after validation succeeds and make job transitions/publication idempotent across delivery retries.
 
 **Run or submit code:** Frontend → API → S3 submission snapshot + execution SQS → dispatcher → Fargate runner → S3 result → EventBridge/finalizer → DynamoDB job status → frontend polls for verdict.
 
@@ -54,7 +54,7 @@ The browser polls `GET /jobs/{id}` for asynchronous generation and execution res
 
 - **DynamoDB:** users, problem metadata/ownership, workspace pointers, jobs, and submission history.
 - **Private artifacts S3 bucket:** problem packages, workspace snapshots, job inputs/results, and immutable submissions.
-- **SSM Parameter Store SecureString:** user-supplied provider API keys.
+- **SSM Parameter Store SecureString:** user-supplied keys scoped by owner and allowlisted provider.
 - **Cognito:** invite-only accounts and verified user identity.
 
 A problem package separates instructions, starter files, visible tests, hidden tests, and a reference solution. The browser receives only instructions, starter files, and visible tests; private test/reference artifacts remain server-side.

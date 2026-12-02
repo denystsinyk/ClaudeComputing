@@ -31,7 +31,7 @@ describe('local API client', () => {
   it('does not send a stored key with generation requests', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ jobId: 'job-gen', status: 'QUEUED' }), { status: 202 }))
     vi.stubGlobal('fetch', fetchMock)
-    const options = { topic: 'concurrency', style: 'debugging', difficulty: 'medium' as const, duration: 30 as const, notes: '' }
+    const options = { provider: 'openai' as const, topic: 'concurrency', style: 'debugging', difficulty: 'medium' as const, duration: 30 as const, notes: '' }
     await api.generate('local-token', options)
     expect(fetchMock).toHaveBeenCalledWith('/api/problems/generate', {
       method: 'POST', headers: { Authorization: 'Bearer local-token', 'Content-Type': 'application/json' },

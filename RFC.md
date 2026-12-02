@@ -19,7 +19,7 @@ CS 1660 / 2060 Final Project Proposal
 
 # Summary
 
-SudoSolver is a browser-based platform for practicing practical software engineering interview problems beyond traditional LeetCode-style algorithms. Users sign in, choose a prebuilt challenge or generate a personalized one using their own OpenAI API key, and solve it in a lightweight multi-file Python editor. They can run visible tests, submit solutions against hidden tests, and return later to saved code and submission results. Generated questions can target a topic, difficulty, duration, and exercise style, including extending a small generator-created codebase. Additional providers can follow the initial OpenAI integration.
+SudoSolver is a browser-based platform for practicing practical software engineering interview problems beyond traditional LeetCode-style algorithms. Users sign in, choose a prebuilt challenge or generate a personalized one using their own OpenAI or Gemini API key, and solve it in a lightweight multi-file Python editor. They can run visible tests, submit solutions against hidden tests, and return later to saved code and submission results. Generated questions can target a topic, difficulty, duration, and exercise style, including extending a small generator-created codebase.
 
 # Motivation
 
@@ -30,7 +30,7 @@ Software engineering interviews increasingly include tasks such as implementing 
 ## Goals
 
 - Users can sign in through an invite-only account and browse 1–2 prebuilt Python problems.
-- Users can save an OpenAI API key and generate a problem using topic, difficulty, style, duration, and optional notes.
+- Users can save separate OpenAI and Gemini API keys and generate a problem using topic, difficulty, style, duration, and optional notes.
 - Users can edit multiple Python files in-browser and have their working code autosaved.
 - Users can run provided visible pytest tests and see per-test results, errors, and execution time.
 - Users can submit code against hidden tests and review their verdict and past submissions.
@@ -45,7 +45,7 @@ Software engineering interviews increasingly include tasks such as implementing 
 
 # Architecture
 
-The React/Monaco frontend is served from private S3 through CloudFront. Cognito authenticates users; API Gateway and Lambda handle application requests. DynamoDB stores metadata and job status, while private S3 stores code and test artifacts. AI generation and code execution use separate SQS queues. A generation Lambda calls OpenAI; isolated runner tasks validate generated packages and execute learner submissions. An execution dispatcher Lambda launches a one-off Fargate task. EventBridge reports task completion to a finalizer Lambda. These AWS resources remain a target: the current local implementation uses replaceable provider, job, key, package, queue, and runner adapters.
+The React/Monaco frontend is served from private S3 through CloudFront. Cognito authenticates users; API Gateway and Lambda handle application requests. DynamoDB stores metadata and job status, while private S3 stores code and test artifacts. AI generation and code execution use separate SQS queues. A generation Lambda calls the chosen OpenAI or Gemini provider; isolated runner tasks validate generated packages and execute learner submissions. An execution dispatcher Lambda launches a one-off Fargate task. EventBridge reports task completion to a finalizer Lambda. These AWS resources remain a target: the current local implementation uses replaceable provider, job, key, package, queue, and runner adapters.
 
 
 
@@ -76,7 +76,7 @@ Example request: submitting a solution
 | 8     | Amazon ECS with Fargate             | Starts one short-lived container per code execution                            | Better workload isolation and resource controls than running code in API Lambda        |
 | 9     | Amazon ECR                          | Stores the pinned Python/pytest runner Docker image                            | Private AWS-native container registry integrated with GitHub Actions                   |
 | 10    | Amazon EventBridge                  | Routes ECS task completion events to the finalizer                             | Event-based completion handling instead of constantly polling ECS                      |
-| 11    | AWS Systems Manager Parameter Store | Stores each user's encrypted OpenAI API key as a SecureString        | Lower-overhead storage for a small beta than a separate Secrets Manager secret per key |
+| 11    | AWS Systems Manager Parameter Store | Stores each user's encrypted per-provider API keys as SecureStrings        | Lower-overhead storage for a small beta than a separate Secrets Manager secret per key |
 
 # Data Model
 
@@ -113,13 +113,13 @@ All endpoints except `/health` require a valid Cognito JWT. Problem and job endp
 | POST       | /problems/{id}/submit      | Yes      | Queue hidden tests and create submission              |
 | GET        | /jobs/{id}                 | Yes      | Poll generation/execution status and results          |
 | GET        | /problems/{id}/submissions | Yes      | List prior submission verdicts                        |
-| GET        | /settings/keys/openai      | Yes      | Key connection status only; never returns the key     |
-| PUT        | /settings/keys/openai      | Yes      | Store or replace an encrypted OpenAI API key          |
-| DELETE     | /settings/keys/openai      | Yes      | Delete a saved OpenAI key                             |
+| GET        | /settings/keys/{provider}  | Yes      | Key connection status only; never returns the key     |
+| PUT        | /settings/keys/{provider}  | Yes      | Store or replace an encrypted provider API key        |
+| DELETE     | /settings/keys/{provider}  | Yes      | Delete a saved provider key                           |
 
-Generation request: topic (`collections`, `strings`, `files`, `application_logic`, `algorithms`, `concurrency`, `systems_concepts`, `random`), style (`implementation`, `debugging`, `codebase_extension`, `random`), difficulty (`easy`, `medium`, `hard`), duration (15, 30, 60 minutes), and optional notes (at most 2,000 characters). Defaults are random topic/style, medium, 30 minutes, and empty notes. Random choices resolve once before generation and remain fixed for repair. Generated codebases are small (100–300 nonblank noncomment reference lines, up to five editable files), self-contained, Python standard-library-only, with no external services. Systems topics involve implementing a small component, not an architecture essay. The default OpenAI model is application-selected, not user-selectable.
+Generation request: provider (`openai` or `gemini`), topic (`collections`, `strings`, `files`, `application_logic`, `algorithms`, `concurrency`, `systems_concepts`, `random`), style (`implementation`, `debugging`, `codebase_extension`, `random`), difficulty (`easy`, `medium`, `hard`), duration (15, 30, 60 minutes), and optional notes (at most 2,000 characters). Defaults are OpenAI, random topic/style, medium, 30 minutes, and empty notes. Random choices resolve once before generation and remain fixed for repair. Generated codebases are small (100–300 nonblank noncomment reference lines, up to five editable files), self-contained, Python standard-library-only, with no external services. Systems topics involve implementing a small component, not an architecture essay. Each provider's default model is application-selected, not user-selectable. Gemini free-tier access and limits depend on the user's Google AI Studio project; the app does not switch providers or billing tiers automatically.
 
-Generation jobs expose `mode: generate`, a status of QUEUED/RUNNING/COMPLETED/FAILED, a stage of queued/generating/validating/repairing/ready/failed, and a successful `result.problemId` or sanitized `result.error.code`. Generation is asynchronous, and a validated package is privately published to its owner. After package validation failure there is at most one automatic repair call; provider errors are not automatically retried. Runner checks require valid syntax and collected tests, at least one genuine starter assertion failure without test errors, and all visible and hidden tests passing with reference files. These checks do not prove that instructions are logically correct. The browser never receives hidden tests, reference solutions, or saved keys.
+Generation jobs expose `mode: generate`, the selected `provider`, a status of QUEUED/RUNNING/COMPLETED/FAILED, a stage of queued/generating/validating/repairing/ready/failed, and a successful `result.problemId` or sanitized `result.error.code`. Generation is asynchronous, and a validated package is privately published to its owner. After package validation failure there is at most one automatic repair call; provider errors are not automatically retried. Runner checks require valid syntax and collected tests, at least one genuine starter assertion failure without test errors, and all visible and hidden tests passing with reference files. These checks do not prove that instructions are logically correct. The browser never receives hidden tests, reference solutions, or saved keys.
 
 Expected errors: 400 for malformed files/options or a missing key, 401 for missing/invalid tokens, 404 for inaccessible private resources or unknown jobs, 409 for conflicting execution jobs, and 503 for global generation capacity reached before a provider call. No daily generation allowance or per-user generation concurrency limit is planned; global queue/runner capacity still protects the service.
 
@@ -141,7 +141,7 @@ From a fresh clone, a teammate installs Terraform/AWS CLI, configures an authori
 
 - Authentication: Cognito handles invite-only user registration and JWTs; API Gateway/Lambda verifies tokens.
 - Authorization: Lambda derives user identity from the verified token, not client-supplied owner IDs. DynamoDB records and S3 paths are checked before read/write; generated problems are private, while prebuilt ones are shared.
-- IAM: The API Lambda can access only its table, designated S3 buckets, queues, and key-management endpoints. The generation Lambda can read the /sudosolver/users/\*/keys/openai SSM parameter path and write problem artifacts. The dispatcher can call ecs:RunTask for the designated task definition and pass only its execution role. The finalizer can read designated result objects and update job records. The Fargate task execution role can pull from ECR and write CloudWatch Logs; no application task role is granted to user-code execution tasks.
+- IAM: The API Lambda can access only its table, designated S3 buckets, queues, and key-management endpoints. The generation Lambda can read the allowlisted OpenAI/Gemini key paths under /sudosolver/users/\*/keys/ and write problem artifacts. The dispatcher can call ecs:RunTask for the designated task definition and pass only its execution role. The finalizer can read designated result objects and update job records. The Fargate task execution role can pull from ECR and write CloudWatch Logs; no application task role is granted to user-code execution tasks.
 - Secrets: Provider API keys are stored as encrypted SSM SecureString parameters, never in Git or logs, and are retrievable only by trusted backend functions. Users can replace/delete them.
 - Code execution: Each run uses an ephemeral Fargate task, a restricted network configuration, no general internet access, non-root Python execution, sanitized child-process environment, CPU/memory/time limits, and short-lived S3 URLs handled by the trusted runner. This is a restricted beta sandbox, not a production-grade guarantee against hostile code. Private-network ECR/Logs endpoints and an S3 gateway endpoint may be needed, with their costs tracked against credits.
 - Capacity controls: Generation has no daily or per-user limit. A bounded global queue rejects new work when full; runner capacity is limited globally. The existing local execution flow allows one active execution per user. AWS workers must guard job transitions and idempotent package publication against SQS redelivery; stuck jobs require cleanup.

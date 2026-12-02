@@ -1,6 +1,6 @@
 # Local application API
 
-This is the local problem generation, workspace, run, and submit flow. It uses the real runner image through Docker. Active job state and OpenAI keys are in memory; generated packages are private local files, while workspaces, submission snapshots, and verdict history are stored in SQLite. It does not use AWS or Cognito.
+This is the local problem generation, workspace, run, and submit flow. It uses the real runner image through Docker. Active job state and provider keys are in memory; generated packages are private local files, while workspaces, submission snapshots, and verdict history are stored in SQLite. It does not use AWS or Cognito.
 
 ## Run locally
 
@@ -11,9 +11,9 @@ make api-smoke
 make api-local
 ```
 
-`api-smoke` runs and submits the task-store reference solution through Docker, checking both results. `api-local` builds the image and starts an HTTP server on `127.0.0.1:8080`. It prints a random local bearer token. Use that token in the `Authorization: Bearer <token>` header. The token maps to one server-side local identity; a request cannot choose its user ID. Real generation uses your OpenAI key and the application-configured default model (`gpt-4.1`); tests use fake providers.
+`api-smoke` runs and submits the task-store reference solution through Docker, checking both results. `api-local` builds the image and starts an HTTP server on `127.0.0.1:8080`. It prints a random local bearer token. Use that token in the `Authorization: Bearer <token>` header. The token maps to one server-side local identity; a request cannot choose its user ID. Real generation uses your selected provider's key and an application-configured model (`gpt-4.1` for OpenAI, `gemini-3.8-flash` for Gemini); tests use fake providers.
 
-The default databases are `backend/.local/workspaces.sqlite3` and `backend/.local/submissions.sqlite3`. Generated packages are under `backend/.local/generated/`. These are Git-ignored. Set `SUDOSOLVER_LOCAL_WORKSPACES_DB` or `SUDOSOLVER_LOCAL_DB` to use another path. Workspaces, generated problems and submission history survive a server restart; unfinished submissions are marked `FAILED` with `local_restart`. Active jobs, saved OpenAI keys and the local token are in memory, so old job IDs cannot be polled after a restart and keys must be reconnected.
+The default databases are `backend/.local/workspaces.sqlite3` and `backend/.local/submissions.sqlite3`. Generated packages are under `backend/.local/generated/`. These are Git-ignored. Set `SUDOSOLVER_LOCAL_WORKSPACES_DB` or `SUDOSOLVER_LOCAL_DB` to use another path. Workspaces, generated problems and submission history survive a server restart; unfinished submissions are marked `FAILED` with `local_restart`. Active jobs, saved provider keys and the local token are in memory, so old job IDs cannot be polled after a restart and keys must be reconnected.
 
 ## Current endpoints
 
@@ -28,14 +28,16 @@ The default databases are `backend/.local/workspaces.sqlite3` and `backend/.loca
 | POST | `/problems/{id}/submit` | Snapshots the files, queues hidden tests, and returns `202` with `jobId` and `submissionId`; token required. |
 | GET | `/jobs/{id}` | Job status and, when finished, runner result; owner only. |
 | GET | `/problems/{id}/submissions` | The current user's submission verdict history; token required. |
-| GET | `/settings/keys/openai` | Returns `{"connected":true/false}`; never the key. |
-| PUT | `/settings/keys/openai` | Save or replace the key with `{"key":"..."}`. |
-| DELETE | `/settings/keys/openai` | Delete the saved key. |
+| GET | `/settings/keys/{provider}` | Returns `{"connected":true/false}`; never the key. `provider` is `openai` or `gemini`. |
+| PUT | `/settings/keys/{provider}` | Save or replace that provider's key with `{"key":"..."}`. |
+| DELETE | `/settings/keys/{provider}` | Delete that provider's saved key. |
 | POST | `/problems/generate` | Queue a new private problem; `202` with `jobId`, or `503 generation_capacity_reached` when the bounded queue is full. |
 
-Generate with `{"topic":"random","style":"random","difficulty":"medium","duration":30,"notes":""}`. Topics are `collections`, `strings`, `files`, `application_logic`, `algorithms`, `concurrency`, `systems_concepts`, or `random`; styles are `implementation`, `debugging`, `codebase_extension`, or `random`; durations are 15, 30, or 60 minutes. Notes may contain up to 2,000 characters. Random choices resolve once per job. Poll `/jobs/{id}` for `mode: "generate"`, `status: QUEUED/RUNNING/COMPLETED/FAILED`, and `stage: queued/generating/validating/repairing/ready/failed`. Success returns `result.problemId`; failure returns a sanitized `result.error.code`. Generation jobs do not contain reference code, hidden tests, or keys. A failed package may be repaired once; provider errors are not automatically retried. There is no per-user generation or daily quota; the local queue admits eight total active/pending jobs.
+Generate with `{"provider":"gemini","topic":"random","style":"random","difficulty":"medium","duration":30,"notes":""}`. Omit `provider` to use OpenAI; other fields also have defaults. Topics are `collections`, `strings`, `files`, `application_logic`, `algorithms`, `concurrency`, `systems_concepts`, or `random`; styles are `implementation`, `debugging`, `codebase_extension`, or `random`; durations are 15, 30, or 60 minutes. Notes may contain up to 2,000 characters. Random choices resolve once per job. Poll `/jobs/{id}` for `mode: "generate"`, `provider`, `status: QUEUED/RUNNING/COMPLETED/FAILED`, and `stage: queued/generating/validating/repairing/ready/failed`. Success returns `result.problemId`; failure returns a sanitized `result.error.code`. Generation jobs do not contain reference code, hidden tests, or keys. A failed package may be repaired once; provider errors are not automatically retried. There is no per-user generation or daily quota; the local queue admits eight total active/pending jobs.
 
-Generation uses replaceable key, provider, job, package, validator and scheduler boundaries in `backend/generation.py`, `backend/generated_packages.py`, and `services/generator/`. Local workers call the OpenAI Responses API; validation archives run only in restricted Docker, not in API/generator processes. For AWS, substitute SSM SecureString, SQS/Lambda, DynamoDB, private S3, and ECS/Fargate adapters at those boundaries; persist job state and make publication idempotent across worker retries.
+Gemini's free API tier is managed by Google AI Studio and has model-specific project rate limits. No billing setting is required in SudoSolver. A free-tier Gemini key is distinct from a Google AI Pro/student subscription. Free-tier inputs and outputs may be used to improve Google products; review [Google's pricing and data-use terms](https://ai.google.dev/gemini-api/docs/pricing) before sending private notes. Check [AI Studio rate limits](https://aistudio.google.com/rate-limit) if a generation is rate-limited. The application does not automatically upgrade or switch providers on failure.
+
+Generation uses replaceable key, provider, job, package, validator and scheduler boundaries in `backend/generation.py`, `backend/generated_packages.py`, and `services/generator/`. Local workers call the selected provider; validation archives run only in restricted Docker, not in API/generator processes. For AWS, substitute SSM SecureString, SQS/Lambda, DynamoDB, private S3, and ECS/Fargate adapters at those boundaries; persist job state and make publication idempotent across worker retries.
 
 Run and submit requests use the same JSON body with exactly one `files` object. Its keys must exactly match the problem's editable file names:
 

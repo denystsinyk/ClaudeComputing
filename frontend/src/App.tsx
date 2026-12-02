@@ -19,6 +19,11 @@ const generationErrors: Record<string, string> = {
   openai_rate_limited: 'OpenAI rate-limited this key. Try again later.',
   openai_unavailable: 'OpenAI is unavailable. Try again later.',
   openai_invalid_response: 'OpenAI returned an incomplete response. Try again.',
+  gemini_key_required: 'Connect your Gemini API key to generate a problem.',
+  gemini_key_or_model_unavailable: 'Gemini rejected your key or this model is unavailable for your project. Check Google AI Studio.',
+  gemini_rate_limited: 'Gemini free-tier limit reached. Check AI Studio limits and try again later.',
+  gemini_unavailable: 'Gemini is unavailable. Try again later.',
+  gemini_invalid_response: 'Gemini returned an incomplete response. Try again.',
   package_validation_failed: 'The problem failed validation after one repair attempt. Try again.',
   validation_unavailable: 'The isolated validation runner is unavailable. Try again later.',
   generation_capacity_reached: 'Generation capacity is full. Try again shortly.',
@@ -69,11 +74,23 @@ export default function App() {
   const [notice, setNotice] = useState('')
   const [keyConnected, setKeyConnected] = useState(false)
   const [keyInput, setKeyInput] = useState('')
-  const [options, setOptions] = useState<GenerationOptions>({ topic: 'random', style: 'random', difficulty: 'medium', duration: 30, notes: '' })
+  const [options, setOptions] = useState<GenerationOptions>({ provider: 'openai', topic: 'random', style: 'random', difficulty: 'medium', duration: 30, notes: '' })
   const [generationJob, setGenerationJob] = useState<GenerationJob | null>(null)
   const [pollingGenerationId, setPollingGenerationId] = useState<string | null>(null)
 
   const dirty = Object.keys(files).some((name) => files[name] !== savedFiles[name])
+  const providerLabel = options.provider === 'gemini' ? 'Gemini' : 'OpenAI'
+
+  useEffect(() => {
+    if (!token) return
+    let cancelled = false
+    setKeyConnected(false)
+    setKeyInput('')
+    api.keyStatus(token, options.provider).then((status) => {
+      if (!cancelled) setKeyConnected(status.connected)
+    }).catch((cause) => { if (!cancelled) setError(errorMessage(cause)) })
+    return () => { cancelled = true }
+  }, [token, options.provider])
 
   async function loadProblem(currentToken: string, id: string) {
     setBusy(true)
@@ -135,10 +152,10 @@ export default function App() {
     setBusy(true)
     setError('')
     try {
-      const response = await api.saveKey(token, keyInput)
+      const response = await api.saveKey(token, keyInput, options.provider)
       setKeyConnected(response.connected)
       setKeyInput('')
-      setNotice('OpenAI key connected for this API session.')
+      setNotice(`${providerLabel} key connected for this API session.`)
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
@@ -150,10 +167,10 @@ export default function App() {
     setBusy(true)
     setError('')
     try {
-      await api.deleteKey(token)
+      await api.deleteKey(token, options.provider)
       setKeyConnected(false)
       setKeyInput('')
-      setNotice('OpenAI key deleted.')
+      setNotice(`${providerLabel} key deleted.`)
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
@@ -168,7 +185,7 @@ export default function App() {
     setNotice('')
     try {
       const accepted = await api.generate(token, options)
-      setGenerationJob({ jobId: accepted.jobId, mode: 'generate', status: accepted.status, stage: 'queued' })
+      setGenerationJob({ jobId: accepted.jobId, provider: options.provider, mode: 'generate', status: accepted.status, stage: 'queued' })
       setPollingGenerationId(accepted.jobId)
     } catch (cause) {
       setError(errorMessage(cause))
@@ -316,10 +333,14 @@ export default function App() {
           <aside className="problem-panel">
             <details className="generation-panel">
               <summary>Generate a problem</summary>
-              <p className="muted">Uses your saved OpenAI key. The key stays in this API server's memory until deleted or restart. Generation and one repair may use two OpenAI calls.</p>
+              <p className="muted">Uses your saved provider key. The key stays in this API server's memory until deleted or restart. Generation and one repair may use two provider calls. Gemini free-tier requests are subject to Google's limits and data-use terms.</p>
+              <label htmlFor="generation-provider">Provider</label>
+              <select id="generation-provider" value={options.provider} onChange={(event) => setOptions({ ...options, provider: event.target.value as GenerationOptions['provider'] })}>
+                <option value="openai">OpenAI (billed API)</option><option value="gemini">Gemini (free tier available)</option>
+              </select>
               <form onSubmit={saveKey} className="generation-form">
-                <label htmlFor="openai-key">OpenAI API key · {keyConnected ? 'connected' : 'not connected'}</label>
-                <input id="openai-key" type="password" autoComplete="off" value={keyInput} onChange={(event) => setKeyInput(event.target.value)} />
+                <label htmlFor="provider-key">{providerLabel} API key · {keyConnected ? 'connected' : 'not connected'}</label>
+                <input id="provider-key" type="password" autoComplete="off" value={keyInput} onChange={(event) => setKeyInput(event.target.value)} />
                 <div className="generation-actions">
                   <button type="submit" disabled={busy || !keyInput.trim()}>{keyConnected ? 'Replace key' : 'Connect key'}</button>
                   {keyConnected && <button type="button" className="secondary" disabled={busy} onClick={deleteKey}>Delete key</button>}

@@ -50,6 +50,7 @@ export interface Job {
 }
 
 export interface GenerationOptions {
+  provider: 'openai' | 'gemini'
   topic: string
   style: string
   difficulty: 'easy' | 'medium' | 'hard'
@@ -60,6 +61,7 @@ export interface GenerationOptions {
 export interface GenerationJob {
   jobId: string
   mode: 'generate'
+  provider: GenerationOptions['provider']
   status: Job['status']
   stage: 'queued' | 'generating' | 'validating' | 'repairing' | 'ready' | 'failed'
   result?: { problemId?: string; error?: { code: string } }
@@ -110,9 +112,9 @@ export const api = {
   job: (token: string, id: string) => request<Job>(token, `/jobs/${encodeURIComponent(id)}`),
   submissions: (token: string, id: string) =>
     request<{ submissions: Submission[] }>(token, `/problems/${encodeURIComponent(id)}/submissions`),
-  keyStatus: (token: string) => request<{ connected: boolean }>(token, '/settings/keys/openai'),
-  saveKey: (token: string, key: string) => request<{ connected: boolean }>(token, '/settings/keys/openai', 'PUT', { key }),
-  deleteKey: (token: string) => request<{ connected: boolean }>(token, '/settings/keys/openai', 'DELETE'),
+  keyStatus: (token: string, provider: GenerationOptions['provider'] = 'openai') => request<{ connected: boolean }>(token, `/settings/keys/${provider}`),
+  saveKey: (token: string, key: string, provider: GenerationOptions['provider'] = 'openai') => request<{ connected: boolean }>(token, `/settings/keys/${provider}`, 'PUT', { key }),
+  deleteKey: (token: string, provider: GenerationOptions['provider'] = 'openai') => request<{ connected: boolean }>(token, `/settings/keys/${provider}`, 'DELETE'),
   generate: (token: string, options: GenerationOptions) =>
     request<Pick<GenerationJob, 'jobId' | 'status'>>(token, '/problems/generate', 'POST', options),
   generationJob: (token: string, id: string) => request<GenerationJob>(token, `/jobs/${encodeURIComponent(id)}`),

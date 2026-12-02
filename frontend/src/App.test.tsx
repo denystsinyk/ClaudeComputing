@@ -121,9 +121,44 @@ it('connects a key, queues a generation, and opens the private problem', async (
   fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 'concurrency' } })
   fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
   await waitFor(() => expect(calls).toContainEqual({ path: '/problems/generate', body: {
-    topic: 'concurrency', style: 'random', difficulty: 'medium', duration: 30, notes: '',
+    provider: 'openai', topic: 'concurrency', style: 'random', difficulty: 'medium', duration: 30, notes: '',
   } }))
   fireEvent.click(await screen.findByRole('button', { name: 'Start solving' }, { timeout: 2500 }))
   expect(await screen.findByText('Build a cache')).toBeInTheDocument()
   expect(calls).toContainEqual({ path: '/settings/keys/openai', body: { key: 'sk-example' } })
+})
+
+it('connects a Gemini key separately and sends Gemini with the generation request', async () => {
+  const calls: Array<{ method: string; path: string; body?: unknown }> = []
+  vi.stubGlobal('fetch', vi.fn(async (input: string, options: RequestInit) => {
+    const path = input.replace('/api', '')
+    const method = options.method ?? 'GET'
+    const body = options.body ? JSON.parse(options.body as string) : undefined
+    calls.push({ method, path, body })
+    const payloads: Record<string, object> = {
+      'GET /problems': { problems: [{ id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }] },
+      'GET /settings/keys/openai': { connected: false },
+      'GET /settings/keys/gemini': { connected: false },
+      'PUT /settings/keys/gemini': { connected: true },
+      'POST /problems/generate': { jobId: 'gemini-job', status: 'QUEUED' },
+      'GET /jobs/gemini-job': { jobId: 'gemini-job', provider: 'gemini', mode: 'generate', status: 'FAILED', stage: 'failed', result: { error: { code: 'gemini_rate_limited' } } },
+      'GET /problems/task-store': { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python', instructions: 'Starter', files: { 'task.py': 'old' }, visibleTests: {} },
+      'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
+      'GET /problems/task-store/submissions': { submissions: [] },
+    }
+    return new Response(JSON.stringify(payloads[`${method} ${path}`]), { status: 200 })
+  }))
+  render(<App />)
+  fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  await screen.findByRole('textbox', { name: 'Code' })
+  fireEvent.click(screen.getByText('Generate a problem'))
+  fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'gemini' } })
+  fireEvent.change(screen.getByLabelText(/Gemini API key/), { target: { value: 'gemini-test' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect key' }))
+  await screen.findByRole('button', { name: 'Replace key' })
+  fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+  await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/problems/generate' && (call.body as { provider: string }).provider === 'gemini')).toBe(true))
+  expect(calls).toContainEqual({ method: 'PUT', path: '/settings/keys/gemini', body: { key: 'gemini-test' } })
+  expect(await screen.findByText(/Gemini free-tier limit reached/, {}, { timeout: 2500 })).toBeInTheDocument()
 })
