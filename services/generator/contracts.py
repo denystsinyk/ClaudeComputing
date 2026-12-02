@@ -23,8 +23,10 @@ class GenerationRequest:
 
     @classmethod
     def parse(cls, data: dict) -> "GenerationRequest":
-        if not isinstance(data, dict) or set(data) != {"topic", "style", "difficulty", "duration", "notes"}:
+        if not isinstance(data, dict) or not set(data).issubset({"topic", "style", "difficulty", "duration", "notes"}):
             raise ValueError("invalid_generation_options")
+        data = {"topic": "random", "style": "random", "difficulty": "medium", "duration": 30,
+                "notes": "", **data}
         topic, style = data["topic"], data["style"]
         if (topic not in (*TOPICS, "random") or style not in (*STYLES, "random")
             or data["difficulty"] not in DIFFICULTIES or type(data["duration"]) is not int

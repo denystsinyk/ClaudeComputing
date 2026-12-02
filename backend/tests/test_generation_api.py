@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -7,12 +8,13 @@ from backend.api import Api, TokenAuth
 from backend.execution import JobLifecycle, LocalDispatcher
 from backend.generated_packages import LocalGeneratedPackages
 from backend.generation import GenerationJobs, GenerationService, MemoryKeys
-from backend.jobs import JobStore
+from backend.jobs import JobStore, LocalDockerExecutor
 from backend.submissions import LocalSubmissionStore
 from backend.workspaces import LocalWorkspaceStore
 from services.generator.package import GeneratedPackage
 from services.generator.provider import ProviderError
 from services.generator.validation import ValidationError
+from services.generator.validation import PackageValidator
 
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -24,7 +26,7 @@ def generated_data():
     return {
         "title": "Cache", "instructions": "Implement a cache.",
         "starter_files": {"cache.py": "def get(): return None\n"},
-        "reference_files": {"cache.py": "\n".join(f"# design {n}" for n in range(99)) + "\ndef get(): return 1\n"},
+        "reference_files": {"cache.py": "\n".join(f"def helper_{n}(): return {n}" for n in range(99)) + "\ndef get(): return 1\n"},
         "visible_tests": {"test_public.py": "from cache import get\ndef test_get(): assert get() == 1\n"},
         "hidden_tests": {"test_private.py": "from cache import get\ndef test_secret(): assert get() == 1\n"},
     }
@@ -157,9 +159,36 @@ def test_one_repair_and_no_provider_retry(system):
     assert len(provider.calls) == 3
 
 
+def test_deleting_key_between_calls_prevents_repair(system):
+    api, keys, _, provider, validator, scheduler = system
+    keys.put("alice", "sk-test")
+    def invalidate(package):
+        keys.delete("alice")
+        raise ValidationError("reference_tests_failed")
+    validator.validate = invalidate
+    job_id = queue(api)
+    scheduler.run_next()
+    assert len(provider.calls) == 1
+    assert call(api, "GET", f"/jobs/{job_id}").payload["result"]["error"]["code"] == "openai_key_required"
+
+
 def test_malformed_options_are_rejected(system):
     api, keys, *_ = system
     keys.put("alice", "sk-test")
     assert call(api, "POST", "/problems/generate", {**OPTIONS, "duration": True}).status == 400
     assert call(api, "POST", "/problems/generate", {**OPTIONS, "userId": "bob"}).status == 400
     assert call(api, "GET", "/settings/keys/anthropic").status == 404
+
+
+@pytest.mark.skipif(os.environ.get("SUDOSOLVER_DOCKER_TEST") != "1", reason="opt-in Docker integration")
+def test_api_to_docker_to_private_catalog(system):
+    api, keys, _, _, _, scheduler = system
+    api.generation.validator = PackageValidator(LocalDockerExecutor())
+    keys.put("alice", "fake-provider-key")
+    job_id = queue(api)
+    scheduler.run_next()
+    job = call(api, "GET", f"/jobs/{job_id}").payload
+    assert job["status"] == "COMPLETED"
+    problem_id = job["result"]["problemId"]
+    assert call(api, "GET", f"/problems/{problem_id}").status == 200
+    assert call(api, "GET", f"/problems/{problem_id}", token="bob-token").status == 404

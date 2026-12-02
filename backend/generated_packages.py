@@ -19,12 +19,14 @@ class LocalGeneratedPackages:
     def publish(self, user_id: str, problem_id: str, request, package: GeneratedPackage) -> None:
         if not PROBLEM_ID.fullmatch(problem_id):
             raise ValueError("invalid generated ID")
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.root.chmod(0o700)
         owner_root = self._owner_root(user_id)
-        owner_root.mkdir(parents=True, exist_ok=True)
+        owner_root.mkdir(exist_ok=True, mode=0o700)
         # A temporary sibling ensures an incomplete package never enters the catalog.
         with tempfile.TemporaryDirectory(prefix=".pending-", dir=owner_root) as temporary:
             path = Path(temporary) / problem_id
-            path.mkdir()
+            path.mkdir(mode=0o700)
             manifest = {
                 "schema_version": 1, "id": problem_id, "title": package.title,
                 "language": "python", "difficulty": request.difficulty,
@@ -40,7 +42,7 @@ class LocalGeneratedPackages:
                                    ("reference", package.reference_files),
                                    ("tests", {**package.visible_tests, **package.hidden_tests})):
                 folder = path / group
-                folder.mkdir()
+                folder.mkdir(mode=0o700)
                 for name, source in sources.items():
                     (folder / name).write_text(source, encoding="utf-8")
             load_problem(Path(temporary), problem_id)

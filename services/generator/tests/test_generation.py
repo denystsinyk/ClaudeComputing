@@ -1,26 +1,32 @@
 import io
 import json
+import os
+import urllib.error
 from zipfile import ZipFile
 
 import pytest
 
 from backend.problem_packages import PackageError
+from backend.jobs import LocalDockerExecutor
 from services.generator.contracts import GenerationRequest
 from services.generator.package import GeneratedPackage
+from services.generator.provider import OpenAIProvider, ProviderError
 from services.generator.validation import PackageValidator, ValidationError
+from services.runner.runner import process_archive
 
 
 def package_data():
     return {
         "title": "Build a cache", "instructions": "Implement the cache.",
         "starter_files": {"cache.py": "def get():\n    return None\n"},
-        "reference_files": {"cache.py": "\n".join(f"# line {i}" for i in range(99)) + "\ndef get(): return 1\n"},
+        "reference_files": {"cache.py": "\n".join(f"def helper_{i}(): return {i}" for i in range(99)) + "\ndef get(): return 1\n"},
         "visible_tests": {"test_public.py": "from cache import get\ndef test_get(): assert get() == 1\n"},
         "hidden_tests": {"test_private.py": "from cache import get\ndef test_hidden(): assert get() == 1\n"},
     }
 
 
 def test_options_and_package_reject_untrusted_inputs():
+    assert GenerationRequest.parse({}).duration == 30
     request = GenerationRequest.parse({"topic": "random", "style": "random", "difficulty": "medium", "duration": 30, "notes": "a cache"})
     assert request.resolved().topic != "random"
     with pytest.raises(ValueError):
@@ -28,6 +34,14 @@ def test_options_and_package_reject_untrusted_inputs():
     data = package_data()
     data["starter_files"] = {"../escape.py": "pass"}
     with pytest.raises(PackageError):
+        GeneratedPackage.parse(data)
+    data = package_data()
+    data["reference_files"]["cache.py"] = "import requests\n" + data["reference_files"]["cache.py"]
+    with pytest.raises(PackageError, match="external dependency"):
+        GeneratedPackage.parse(data)
+    data = package_data()
+    data["reference_files"]["cache.py"] = "import pytest\n" + data["reference_files"]["cache.py"]
+    with pytest.raises(PackageError, match="external dependency"):
         GeneratedPackage.parse(data)
 
 
@@ -60,3 +74,40 @@ def test_validation_rejects_collection_error_and_does_not_run_reference():
     with pytest.raises(ValidationError, match="starter_invalid"):
         PackageValidator(runner).validate(GeneratedPackage.parse(package_data()))
     assert len(runner.calls) == 1
+
+
+def test_generated_fixture_passes_real_runner_validation():
+    class TrustedFixtureRunner:
+        def run(self, job_id, archive, mode):
+            return process_archive(archive)
+
+    PackageValidator(TrustedFixtureRunner()).validate(GeneratedPackage.parse(package_data()))
+
+
+@pytest.mark.skipif(os.environ.get("SUDOSOLVER_DOCKER_TEST") != "1", reason="opt-in Docker integration")
+def test_generated_fixture_passes_isolated_docker_validation():
+    PackageValidator(LocalDockerExecutor()).validate(GeneratedPackage.parse(package_data()))
+
+
+def test_openai_adapter_sends_bounded_request_and_sanitizes_errors(monkeypatch):
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append((request, timeout))
+        return io.BytesIO(json.dumps({"status": "completed", "output": [
+            {"content": [{"type": "output_text", "text": json.dumps(package_data())}]}
+        ]}).encode())
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", fake_urlopen)
+    request = GenerationRequest.parse({"topic": "concurrency", "style": "debugging", "difficulty": "medium", "duration": 30, "notes": "a race"})
+    result = OpenAIProvider().generate("sk-test", request)
+    assert result["title"] == "Build a cache"
+    assert calls[0][0].get_header("Authorization") == "Bearer sk-test"
+    assert calls[0][1] == 90
+
+    def unauthorized(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 401, "secret response", {}, None)
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", unauthorized)
+    with pytest.raises(ProviderError, match="openai_invalid_key"):
+        OpenAIProvider().generate("sk-test", request)
