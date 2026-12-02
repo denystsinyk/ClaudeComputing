@@ -115,13 +115,19 @@ class GeminiProvider:
         except urllib.error.HTTPError as exc:
             if exc.code in {400, 401, 403}:
                 code = "gemini_key_or_model_unavailable"
+            elif exc.code == 402:
+                code = "gemini_payment_required"
+            elif exc.code == 404:
+                code = "gemini_model_unavailable"
             elif exc.code == 429:
                 code = "gemini_rate_limited"
+            elif exc.code in {408, 500, 502, 503, 504}:
+                code = "gemini_service_unavailable"
             else:
                 code = "gemini_unavailable"
             raise ProviderError(code) from exc
         except (OSError, TimeoutError) as exc:
-            raise ProviderError("gemini_unavailable") from exc
+            raise ProviderError("gemini_connection_error") from exc
         if len(raw) > 1_000_000:
             raise ProviderError("gemini_invalid_response")
         try:

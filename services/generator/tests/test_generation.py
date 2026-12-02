@@ -141,3 +141,19 @@ def test_gemini_adapter_uses_key_header_and_json_mode(monkeypatch):
     monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", truncated)
     with pytest.raises(ProviderError, match="gemini_invalid_response"):
         GeminiProvider().generate("gemini-test", request)
+
+
+@pytest.mark.parametrize("status,code", [
+    (402, "gemini_payment_required"),
+    (404, "gemini_model_unavailable"),
+    (429, "gemini_rate_limited"),
+    (503, "gemini_service_unavailable"),
+])
+def test_gemini_http_failures_are_categorized_without_provider_details(monkeypatch, status, code):
+    def rejected(call, timeout):
+        raise urllib.error.HTTPError(call.full_url, status, "private provider response", {}, None)
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", rejected)
+    with pytest.raises(ProviderError) as failure:
+        GeminiProvider().generate("gemini-test", GenerationRequest.parse({"provider": "gemini"}))
+    assert failure.value.code == code
+    assert "private" not in str(failure.value)
