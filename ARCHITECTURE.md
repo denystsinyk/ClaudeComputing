@@ -4,7 +4,7 @@
 
 ## Overview
 
-SudoSolver is an invite-only browser app for practicing practical Python software engineering interviews. Users can browse prebuilt problems or generate new ones with their own OpenAI or Gemini API key, edit multiple files, run visible tests, submit against hidden tests, and resume saved work.
+SudoSolver is an invite-only browser app for practicing practical Python software engineering interviews. Users can browse prebuilt problems or generate new ones with their own OpenAI, Gemini, or Groq API key, edit multiple files, run visible tests, submit against hidden tests, and resume saved work.
 
 ## System design
 
@@ -16,7 +16,7 @@ flowchart TD
     API <--> Files[(Private S3: problems, code, results)]
     API --> GenQ[SQS: generation]
     GenQ --> Gen[Generation Lambda]
-    Gen --> LLM[OpenAI / Gemini]
+    Gen --> LLM[OpenAI / Gemini / Groq]
     Gen -->|private validation job| Runner
     Gen --> Files
     API --> ExecQ[SQS: execution]
