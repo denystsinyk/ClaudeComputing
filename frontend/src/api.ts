@@ -24,7 +24,7 @@ export interface TestResult {
   name: string
   status: string
   duration_ms?: number
-  failure?: string
+  message?: string
 }
 
 export interface JobResult {
@@ -47,6 +47,22 @@ export interface Job {
   status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED'
   submissionId?: string
   result?: JobResult
+}
+
+export interface GenerationOptions {
+  topic: string
+  style: string
+  difficulty: 'easy' | 'medium' | 'hard'
+  duration: 15 | 30 | 60
+  notes: string
+}
+
+export interface GenerationJob {
+  jobId: string
+  mode: 'generate'
+  status: Job['status']
+  stage: 'queued' | 'generating' | 'validating' | 'repairing' | 'ready' | 'failed'
+  result?: { problemId?: string; error?: { code: string } }
 }
 
 export interface Submission {
@@ -94,4 +110,10 @@ export const api = {
   job: (token: string, id: string) => request<Job>(token, `/jobs/${encodeURIComponent(id)}`),
   submissions: (token: string, id: string) =>
     request<{ submissions: Submission[] }>(token, `/problems/${encodeURIComponent(id)}/submissions`),
+  keyStatus: (token: string) => request<{ connected: boolean }>(token, '/settings/keys/openai'),
+  saveKey: (token: string, key: string) => request<{ connected: boolean }>(token, '/settings/keys/openai', 'PUT', { key }),
+  deleteKey: (token: string) => request<{ connected: boolean }>(token, '/settings/keys/openai', 'DELETE'),
+  generate: (token: string, options: GenerationOptions) =>
+    request<Pick<GenerationJob, 'jobId' | 'status'>>(token, '/problems/generate', 'POST', options),
+  generationJob: (token: string, id: string) => request<GenerationJob>(token, `/jobs/${encodeURIComponent(id)}`),
 }

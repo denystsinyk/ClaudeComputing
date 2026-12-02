@@ -1,7 +1,29 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import CodeEditor from './CodeEditor'
 import ReactMarkdown from 'react-markdown'
-import { api, ApiError, type Files, type Job, type Problem, type ProblemSummary, type Submission } from './api'
+import { api, ApiError, type Files, type GenerationJob, type GenerationOptions, type Job, type Problem, type ProblemSummary, type Submission } from './api'
+
+const topics = [
+  ['random', 'Random'], ['collections', 'Collections & data processing'], ['strings', 'Strings & parsing'],
+  ['files', 'Files & serialization'], ['application_logic', 'Application logic'], ['algorithms', 'Algorithms'],
+  ['concurrency', 'Concurrency'], ['systems_concepts', 'Systems concepts (caches, WAL, rate limits)'],
+]
+const styles = [
+  ['random', 'Random'], ['implementation', 'Implementation'], ['debugging', 'Debugging'],
+  ['codebase_extension', 'Extend a small codebase'],
+]
+const generationErrors: Record<string, string> = {
+  openai_key_required: 'Connect your OpenAI key to generate a problem.',
+  openai_invalid_key: 'OpenAI rejected your key. Replace it and try again.',
+  openai_model_unavailable: 'This key cannot use the configured OpenAI model.',
+  openai_rate_limited: 'OpenAI rate-limited this key. Try again later.',
+  openai_unavailable: 'OpenAI is unavailable. Try again later.',
+  openai_invalid_response: 'OpenAI returned an incomplete response. Try again.',
+  package_validation_failed: 'The problem failed validation after one repair attempt. Try again.',
+  validation_unavailable: 'The isolated validation runner is unavailable. Try again later.',
+  generation_capacity_reached: 'Generation capacity is full. Try again shortly.',
+  generation_internal_error: 'Generation failed unexpectedly. Try again.',
+}
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError && error.code === 'workspace_conflict') {
@@ -10,6 +32,7 @@ function errorMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 401) {
     return 'Invalid or expired token. Check the token printed by the local API.'
   }
+  if (error instanceof ApiError && generationErrors[error.code]) return generationErrors[error.code]
   return error instanceof Error ? error.message : 'Something went wrong.'
 }
 
@@ -44,6 +67,11 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [keyConnected, setKeyConnected] = useState(false)
+  const [keyInput, setKeyInput] = useState('')
+  const [options, setOptions] = useState<GenerationOptions>({ topic: 'random', style: 'random', difficulty: 'medium', duration: 30, notes: '' })
+  const [generationJob, setGenerationJob] = useState<GenerationJob | null>(null)
+  const [pollingGenerationId, setPollingGenerationId] = useState<string | null>(null)
 
   const dirty = Object.keys(files).some((name) => files[name] !== savedFiles[name])
 
@@ -80,9 +108,10 @@ export default function App() {
     setError('')
     setNotice('')
     try {
-      const catalog = await api.problems(currentToken)
+      const [catalog, keyStatus] = await Promise.all([api.problems(currentToken), api.keyStatus(currentToken)])
       setToken(currentToken)
       setProblems(catalog.problems)
+      setKeyConnected(keyStatus.connected)
       if (catalog.problems.length) {
         await loadProblem(currentToken, catalog.problems[0].id)
       }
@@ -92,6 +121,87 @@ export default function App() {
       setBusy(false)
     }
   }
+
+  async function refreshCatalog() {
+    try {
+      setProblems((await api.problems(token)).problems)
+    } catch (cause) {
+      setError(errorMessage(cause))
+    }
+  }
+
+  async function saveKey(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const response = await api.saveKey(token, keyInput)
+      setKeyConnected(response.connected)
+      setKeyInput('')
+      setNotice('OpenAI key connected for this API session.')
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function deleteKey() {
+    setBusy(true)
+    setError('')
+    try {
+      await api.deleteKey(token)
+      setKeyConnected(false)
+      setKeyInput('')
+      setNotice('OpenAI key deleted.')
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function generate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const accepted = await api.generate(token, options)
+      setGenerationJob({ jobId: accepted.jobId, mode: 'generate', status: accepted.status, stage: 'queued' })
+      setPollingGenerationId(accepted.jobId)
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!pollingGenerationId) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    async function poll() {
+      try {
+        const latest = await api.generationJob(token, pollingGenerationId!)
+        if (cancelled) return
+        setGenerationJob(latest)
+        if (latest.status === 'COMPLETED' || latest.status === 'FAILED') {
+          setPollingGenerationId(null)
+          if (latest.status === 'COMPLETED') {
+            const catalog = await api.problems(token)
+            if (!cancelled) setProblems(catalog.problems)
+          }
+          return
+        }
+      } catch (cause) {
+        if (!cancelled) setError(`Could not refresh generation: ${errorMessage(cause)}`)
+      }
+      timer = setTimeout(poll, 1000)
+    }
+    timer = setTimeout(poll, 1000)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [pollingGenerationId, token])
 
   async function save() {
     if (!problem) return
@@ -204,6 +314,45 @@ export default function App() {
       ) : (
         <main className="workspace">
           <aside className="problem-panel">
+            <details className="generation-panel">
+              <summary>Generate a problem</summary>
+              <p className="muted">Uses your saved OpenAI key. The key stays in this API server's memory until deleted or restart. Generation and one repair may use two OpenAI calls.</p>
+              <form onSubmit={saveKey} className="generation-form">
+                <label htmlFor="openai-key">OpenAI API key · {keyConnected ? 'connected' : 'not connected'}</label>
+                <input id="openai-key" type="password" autoComplete="off" value={keyInput} onChange={(event) => setKeyInput(event.target.value)} />
+                <div className="generation-actions">
+                  <button type="submit" disabled={busy || !keyInput.trim()}>{keyConnected ? 'Replace key' : 'Connect key'}</button>
+                  {keyConnected && <button type="button" className="secondary" disabled={busy} onClick={deleteKey}>Delete key</button>}
+                </div>
+              </form>
+              <form onSubmit={generate} className="generation-form">
+                <label htmlFor="generation-topic">Topic</label>
+                <select id="generation-topic" value={options.topic} onChange={(event) => setOptions({ ...options, topic: event.target.value })}>
+                  {topics.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+                </select>
+                <label htmlFor="generation-style">Style</label>
+                <select id="generation-style" value={options.style} onChange={(event) => setOptions({ ...options, style: event.target.value })}>
+                  {styles.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+                </select>
+                <label htmlFor="generation-difficulty">Difficulty</label>
+                <select id="generation-difficulty" value={options.difficulty} onChange={(event) => setOptions({ ...options, difficulty: event.target.value as GenerationOptions['difficulty'] })}>
+                  <option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option>
+                </select>
+                <label htmlFor="generation-duration">Target duration</label>
+                <select id="generation-duration" value={options.duration} onChange={(event) => setOptions({ ...options, duration: Number(event.target.value) as GenerationOptions['duration'] })}>
+                  <option value={15}>15 minutes</option><option value={30}>30 minutes</option><option value={60}>60 minutes</option>
+                </select>
+                <label htmlFor="generation-notes">Optional notes</label>
+                <textarea id="generation-notes" maxLength={2000} rows={3} value={options.notes} onChange={(event) => setOptions({ ...options, notes: event.target.value })} />
+                <button type="submit" disabled={busy || !keyConnected}>Generate</button>
+              </form>
+              {generationJob && <div role="status" className="generation-status">
+                <p>Generation: {generationJob.stage}</p>
+                {generationJob.result?.error && <p className="error">{generationErrors[generationJob.result.error.code] ?? 'Generation failed. Try again.'}</p>}
+                {generationJob.result?.problemId && <button type="button" onClick={() => loadProblem(token, generationJob.result!.problemId!)}>Start solving</button>}
+              </div>}
+            </details>
+            <button type="button" className="text-button" onClick={refreshCatalog}>Refresh problems</button>
             <label htmlFor="problem-select">Problem</label>
             <select id="problem-select" value={problem?.id ?? ''} disabled={busy || !!pollingJobId} onChange={(event) => loadProblem(token, event.target.value)}>
               {problems.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
@@ -261,7 +410,7 @@ export default function App() {
                     {job.mode === 'run' && job.result?.tests?.map((test, index) => (
                       <div className="test-result" key={`${test.name}-${index}`}>
                         <strong className={test.status === 'PASSED' ? 'status-pass' : test.status === 'FAILED' || test.status === 'ERROR' ? 'status-fail' : ''}>{test.status}</strong> {test.name}
-                        {test.failure && <pre>{test.failure}</pre>}
+                         {test.message && <pre>{test.message}</pre>}
                       </div>
                     ))}
                   </div>

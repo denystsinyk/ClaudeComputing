@@ -21,6 +21,7 @@ it('loads a workspace, edits a file, saves it, and runs the current snapshot', a
     calls.push({ path, method, body })
     const payloads: Record<string, object> = {
       'GET /problems': { problems: [{ id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }] },
+      'GET /settings/keys/openai': { connected: false },
       'GET /problems/task-store': { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python', instructions: '# Implement the store\n\nUse `task.py`.', files: { 'task.py': 'old' }, visibleTests: {} },
       'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
       'GET /problems/task-store/submissions': { submissions: [] },
@@ -60,11 +61,12 @@ it('uses a red result background when a visible test fails', async () => {
     const method = options.method ?? 'GET'
     const payloads: Record<string, object> = {
       'GET /problems': { problems: [{ id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }] },
+      'GET /settings/keys/openai': { connected: false },
       'GET /problems/task-store': { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python', instructions: 'Implement the store.', files: { 'task.py': 'old' }, visibleTests: {} },
       'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
       'GET /problems/task-store/submissions': { submissions: [] },
       'POST /problems/task-store/run': { jobId: 'job-1', status: 'QUEUED' },
-      'GET /jobs/job-1': { jobId: 'job-1', problemId: 'task-store', mode: 'run', status: 'COMPLETED', result: { verdict: 'FAIL', summary: { passed: 1, failed: 1, errors: 0, skipped: 0, duration_ms: 1 }, tests: [{ name: 'test_one', status: 'PASSED' }, { name: 'test_two', status: 'FAILED', failure: 'assertion failed' }] } },
+      'GET /jobs/job-1': { jobId: 'job-1', problemId: 'task-store', mode: 'run', status: 'COMPLETED', result: { verdict: 'FAIL', summary: { passed: 1, failed: 1, errors: 0, skipped: 0, duration_ms: 1 }, tests: [{ name: 'test_one', status: 'PASSED' }, { name: 'test_two', status: 'FAILED', message: 'assertion failed' }] } },
     }
     return new Response(JSON.stringify(payloads[`${method} ${path}`]), { status: 200 })
   }))
@@ -78,4 +80,50 @@ it('uses a red result background when a visible test fails', async () => {
   await waitFor(() => expect(screen.getByRole('region', { name: 'Latest job result' })).toHaveClass('result-section--fail'), { timeout: 2500 })
   expect(screen.getByText('FAILED')).toHaveClass('status-fail')
   expect(screen.getByText('PASSED')).toHaveClass('status-pass')
+  expect(screen.getByText('assertion failed')).toBeInTheDocument()
+})
+
+it('connects a key, queues a generation, and opens the private problem', async () => {
+  const calls: Array<{ path: string; body?: unknown }> = []
+  const summary = { id: 'g-123', title: 'Cache', difficulty: 'medium', estimatedMinutes: 30, language: 'python' }
+  const base = { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }
+  const fetchMock = vi.fn(async (input: string, options: RequestInit) => {
+    const path = input.replace('/api', '')
+    const method = options.method ?? 'GET'
+    const body = options.body ? JSON.parse(options.body as string) : undefined
+    calls.push({ path, body })
+    const catalog = calls.some((call) => call.path === '/jobs/job-gen') ? [base, summary] : [base]
+    const payloads: Record<string, object> = {
+      'GET /problems': { problems: catalog },
+      'GET /settings/keys/openai': { connected: false },
+      'PUT /settings/keys/openai': { connected: true },
+      'POST /problems/generate': { jobId: 'job-gen', status: 'QUEUED' },
+      'GET /jobs/job-gen': { jobId: 'job-gen', mode: 'generate', status: 'COMPLETED', stage: 'ready', result: { problemId: 'g-123' } },
+      'GET /problems/task-store': { ...base, instructions: 'Starter', files: { 'task.py': 'old' }, visibleTests: {} },
+      'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
+      'GET /problems/task-store/submissions': { submissions: [] },
+      'GET /problems/g-123': { ...summary, instructions: 'Build a cache', files: { 'cache.py': 'pass' }, visibleTests: {} },
+      'GET /problems/g-123/workspace': { files: { 'cache.py': 'pass' }, revision: 0, updatedAt: null },
+      'GET /problems/g-123/submissions': { submissions: [] },
+    }
+    return new Response(JSON.stringify(payloads[`${method} ${path}`]), { status: 200 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  render(<App />)
+  fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  await screen.findByRole('textbox', { name: 'Code' })
+  fireEvent.click(screen.getByText('Generate a problem'))
+  fireEvent.change(screen.getByLabelText(/OpenAI API key/), { target: { value: 'sk-example' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect key' }))
+  await screen.findByRole('button', { name: 'Replace key' })
+  expect(screen.getByLabelText(/OpenAI API key/)).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 'concurrency' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
+  await waitFor(() => expect(calls).toContainEqual({ path: '/problems/generate', body: {
+    topic: 'concurrency', style: 'random', difficulty: 'medium', duration: 30, notes: '',
+  } }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Start solving' }, { timeout: 2500 }))
+  expect(await screen.findByText('Build a cache')).toBeInTheDocument()
+  expect(calls).toContainEqual({ path: '/settings/keys/openai', body: { key: 'sk-example' } })
 })
