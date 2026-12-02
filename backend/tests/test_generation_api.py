@@ -180,6 +180,28 @@ def test_malformed_options_are_rejected(system):
     assert call(api, "GET", "/settings/keys/anthropic").status == 404
 
 
+def test_gemini_key_and_provider_are_isolated(system):
+    api, keys, _, openai, _, scheduler = system
+    gemini = FakeProvider()
+    api.generation.providers["gemini"] = gemini
+    assert call(api, "PUT", "/settings/keys/gemini", {"key": "gemini-test"}).status == 200
+    assert call(api, "GET", "/settings/keys/openai").payload == {"connected": False}
+    assert call(api, "POST", "/problems/generate", OPTIONS).payload["error"]["code"] == "openai_key_required"
+    response = call(api, "POST", "/problems/generate", {**OPTIONS, "provider": "gemini"})
+    assert response.status == 202
+    scheduler.run_next()
+    job = call(api, "GET", f"/jobs/{response.payload['jobId']}").payload
+    assert job["provider"] == "gemini"
+    assert job["status"] == "COMPLETED"
+    assert gemini.calls[0][0] == "gemini-test"
+    assert gemini.calls[0][1].provider == "gemini"
+    assert openai.calls == []
+    assert "gemini-test" not in json.dumps(job)
+    assert call(api, "DELETE", "/settings/keys/gemini").payload == {"connected": False}
+    assert call(api, "POST", "/problems/generate", {**OPTIONS, "provider": "gemini"}).payload["error"]["code"] == "gemini_key_required"
+    assert call(api, "POST", "/problems/generate", {**OPTIONS, "provider": "unknown"}).status == 400
+
+
 @pytest.mark.skipif(os.environ.get("SUDOSOLVER_DOCKER_TEST") != "1", reason="opt-in Docker integration")
 def test_api_to_docker_to_private_catalog(system):
     api, keys, _, _, _, scheduler = system

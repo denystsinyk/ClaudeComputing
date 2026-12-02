@@ -14,9 +14,9 @@ from services.generator.validation import PackageValidator, ValidationError
 
 
 class KeyRepository(Protocol):
-    def get(self, user_id: str) -> str | None: ...
-    def put(self, user_id: str, key: str) -> None: ...
-    def delete(self, user_id: str) -> None: ...
+    def get(self, user_id: str, provider: str = "openai") -> str | None: ...
+    def put(self, user_id: str, key: str, provider: str = "openai") -> None: ...
+    def delete(self, user_id: str, provider: str = "openai") -> None: ...
 
 
 class PackageRepository(Protocol):
@@ -26,20 +26,20 @@ class PackageRepository(Protocol):
 
 class MemoryKeys:
     def __init__(self):
-        self._values: dict[str, str] = {}
+        self._values: dict[tuple[str, str], str] = {}
         self._lock = threading.Lock()
 
-    def get(self, user_id: str) -> str | None:
+    def get(self, user_id: str, provider: str = "openai") -> str | None:
         with self._lock:
-            return self._values.get(user_id)
+            return self._values.get((user_id, provider))
 
-    def put(self, user_id: str, key: str) -> None:
+    def put(self, user_id: str, key: str, provider: str = "openai") -> None:
         with self._lock:
-            self._values[user_id] = key
+            self._values[(user_id, provider)] = key
 
-    def delete(self, user_id: str) -> None:
+    def delete(self, user_id: str, provider: str = "openai") -> None:
         with self._lock:
-            self._values.pop(user_id, None)
+            self._values.pop((user_id, provider), None)
 
 
 class GenerationJobs:
@@ -49,12 +49,12 @@ class GenerationJobs:
         self._jobs: dict[str, dict] = {}
         self._lock = threading.Lock()
 
-    def create(self, job_id: str, user_id: str) -> None:
+    def create(self, job_id: str, user_id: str, provider: str = "openai") -> None:
         with self._lock:
             if job_id in self._jobs:
                 raise ValueError("duplicate generation job")
             self._jobs[job_id] = {"jobId": job_id, "userId": user_id,
-                                  "mode": "generate", "status": "QUEUED", "stage": "queued"}
+                                  "mode": "generate", "provider": provider, "status": "QUEUED", "stage": "queued"}
 
     def get(self, job_id: str) -> dict | None:
         with self._lock:
@@ -92,17 +92,18 @@ class CapacityError(Exception):
 
 class GenerationService:
     def __init__(self, jobs: GenerationJobs, keys: KeyRepository,
-                 packages: PackageRepository, provider: Provider, validator: PackageValidator,
+                 packages: PackageRepository, provider: Provider | dict[str, Provider], validator: PackageValidator,
                  scheduler: Executor, capacity: int = 8):
         self.jobs, self.keys, self.packages = jobs, keys, packages
-        self.provider, self.validator, self.scheduler = provider, validator, scheduler
+        self.providers = provider if isinstance(provider, dict) else {"openai": provider}
+        self.validator, self.scheduler = validator, scheduler
         self._slots = threading.BoundedSemaphore(capacity)
 
     def submit(self, user_id: str, request: GenerationRequest) -> str:
         if not self._slots.acquire(blocking=False):
             raise CapacityError
         job_id = uuid.uuid4().hex
-        self.jobs.create(job_id, user_id)
+        self.jobs.create(job_id, user_id, request.provider)
         try:
             self.scheduler.submit(self._work, job_id, user_id, request.resolved())
         except RuntimeError:
@@ -120,13 +121,13 @@ class GenerationService:
             previous = None
             feedback = None
             for attempt in range(2):
-                key = self.keys.get(user_id)
+                key = self.keys.get(user_id, request.provider)
                 if key is None:
-                    self.jobs.finish(job_id, error="openai_key_required")
+                    self.jobs.finish(job_id, error=f"{request.provider}_key_required")
                     return
                 self.jobs.stage(job_id, "repairing" if attempt else "generating")
                 try:
-                    raw = self.provider.generate(key, request, previous, feedback)
+                    raw = self.providers[request.provider].generate(key, request, previous, feedback)
                 except ProviderError as exc:
                     self.jobs.finish(job_id, error=exc.code)
                     return

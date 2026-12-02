@@ -15,7 +15,7 @@ from backend.generated_packages import LocalGeneratedPackages
 from backend.jobs import JobStore, LocalDockerExecutor
 from backend.submissions import LocalSubmissionStore
 from backend.workspaces import LocalWorkspaceStore
-from services.generator.provider import OpenAIProvider
+from services.generator.provider import GeminiProvider, OpenAIProvider
 from services.generator.validation import PackageValidator
 
 
@@ -84,7 +84,7 @@ def main() -> None:
         # never depend on a generation worker. Both are replaceable with SQS/Fargate adapters.
         with ThreadPoolExecutor(max_workers=2) as generation_workers:
             generation = GenerationService(
-                GenerationJobs(), keys, generated, OpenAIProvider(),
+                GenerationJobs(), keys, generated, {"openai": OpenAIProvider(), "gemini": GeminiProvider()},
                 PackageValidator(LocalDockerExecutor()), generation_workers,
             )
             api = Api(

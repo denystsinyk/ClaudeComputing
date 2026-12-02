@@ -10,7 +10,7 @@ from backend.problem_packages import PackageError
 from backend.jobs import LocalDockerExecutor
 from services.generator.contracts import GenerationRequest
 from services.generator.package import GeneratedPackage
-from services.generator.provider import OpenAIProvider, ProviderError
+from services.generator.provider import GeminiProvider, OpenAIProvider, ProviderError
 from services.generator.validation import PackageValidator, ValidationError
 from services.runner.runner import process_archive
 
@@ -111,3 +111,33 @@ def test_openai_adapter_sends_bounded_request_and_sanitizes_errors(monkeypatch):
     monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", unauthorized)
     with pytest.raises(ProviderError, match="openai_invalid_key"):
         OpenAIProvider().generate("sk-test", request)
+
+
+def test_gemini_adapter_uses_key_header_and_json_mode(monkeypatch):
+    calls = []
+    def fake_urlopen(request, timeout):
+        calls.append((request, timeout))
+        return io.BytesIO(json.dumps({"candidates": [{"finishReason": "STOP", "content": {"parts": [
+            {"text": json.dumps(package_data())}
+        ]}}]}).encode())
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", fake_urlopen)
+    request = GenerationRequest.parse({"provider": "gemini"})
+    result = GeminiProvider().generate("gemini-test", request)
+    assert result["title"] == "Build a cache"
+    sent = json.loads(calls[0][0].data)
+    assert sent["generationConfig"]["responseMimeType"] == "application/json"
+    assert calls[0][0].get_header("X-goog-api-key") == "gemini-test"
+    assert "gemini-3.8-flash:generateContent" in calls[0][0].full_url
+    assert calls[0][1] == 90
+
+    def limited(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 429, "private", {}, None)
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", limited)
+    with pytest.raises(ProviderError, match="gemini_rate_limited"):
+        GeminiProvider().generate("gemini-test", request)
+
+    def truncated(request, timeout):
+        return io.BytesIO(b'{"candidates":[{"finishReason":"MAX_TOKENS"}]}')
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", truncated)
+    with pytest.raises(ProviderError, match="gemini_invalid_response"):
+        GeminiProvider().generate("gemini-test", request)
