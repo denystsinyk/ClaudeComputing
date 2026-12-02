@@ -254,7 +254,7 @@ def test_nemotron_adapter_uses_free_model_json_mode_and_bounded_output(monkeypat
     payload = json.loads(call.data)
     assert payload["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
     assert payload["response_format"] == {"type": "json_object"}
-    assert payload["max_tokens"] == 5500
+    assert payload["max_tokens"] == 8192
     assert "nemotron-test" not in json.dumps(payload)
     assert request.resolved().provider == "nemotron"
 
@@ -286,5 +286,14 @@ def test_nemotron_rejects_truncated_response(monkeypatch):
         return io.BytesIO(b'{"choices":[{"finish_reason":"length","message":{"content":"{}"}}]}')
 
     monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", truncated)
-    with pytest.raises(ProviderError, match="nemotron_invalid_response"):
+    with pytest.raises(ProviderError, match="nemotron_output_truncated"):
+        NemotronProvider().generate("nemotron-test", GenerationRequest.parse({"provider": "nemotron"}))
+
+
+def test_nemotron_rejects_incomplete_response(monkeypatch):
+    def incomplete(call, timeout):
+        return io.BytesIO(b'{"choices":[{"finish_reason":"content_filter","message":{"content":"{}"}}]}')
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", incomplete)
+    with pytest.raises(ProviderError, match="nemotron_incomplete"):
         NemotronProvider().generate("nemotron-test", GenerationRequest.parse({"provider": "nemotron"}))

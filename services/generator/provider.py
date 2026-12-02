@@ -244,7 +244,7 @@ class NemotronProvider:
         prompt = problem_prompt(request, previous, feedback) + (
             " For this provider keep the reference close to 100-130 nonblank "
             "noncomment lines, preferably in one editable file. Keep instructions "
-            "and tests concise; return compact JSON within 5,500 output tokens."
+            "and tests concise; return compact JSON within 8,000 output tokens."
         )
         payload = json.dumps({
             "model": self.model,
@@ -253,7 +253,7 @@ class NemotronProvider:
                 {"role": "user", "content": prompt},
             ],
             "response_format": {"type": "json_object"},
-            "max_tokens": 5500,
+            "max_tokens": 8192,
         }).encode("utf-8")
         call = urllib.request.Request(
             "https://integrate.api.nvidia.com/v1/chat/completions", data=payload, method="POST",
@@ -284,11 +284,16 @@ class NemotronProvider:
         try:
             data = json.loads(raw)
             choice = data["choices"][0]
-            if choice.get("finish_reason") != "stop":
-                raise ValueError("incomplete response")
+            finish_reason = choice.get("finish_reason")
+            if finish_reason != "stop":
+                if finish_reason == "length":
+                    raise ProviderError("nemotron_output_truncated")
+                raise ProviderError("nemotron_incomplete")
             result = json.loads(choice["message"]["content"])
             if not isinstance(result, dict):
-                raise ValueError("not a package")
+                raise ProviderError("nemotron_invalid_response")
             return result
+        except ProviderError:
+            raise
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise ProviderError("nemotron_invalid_response") from exc
