@@ -4,7 +4,7 @@
 
 ## Overview
 
-SudoSolver is an invite-only browser app for practicing practical Python software engineering interviews. Users can browse prebuilt problems or generate new ones with their own OpenAI/Anthropic API key, edit multiple files, run visible tests, submit against hidden tests, and resume saved work.
+SudoSolver is an invite-only browser app for practicing practical Python software engineering interviews. Users can browse prebuilt problems or generate new ones with their own OpenAI API key, edit multiple files, run visible tests, submit against hidden tests, and resume saved work. The provider boundary permits later integrations.
 
 ## System design
 
@@ -12,11 +12,12 @@ SudoSolver is an invite-only browser app for practicing practical Python softwar
 flowchart TD
     Browser[React + Monaco browser IDE] -->|Cognito JWT| API[API Gateway + API Lambda]
     Browser -. hosted via .-> Web[CloudFront + private S3]
-    API <--> DB[(DynamoDB: metadata, jobs, quotas)]
+    API <--> DB[(DynamoDB: metadata, jobs, ownership)]
     API <--> Files[(Private S3: problems, code, results)]
     API --> GenQ[SQS: generation]
     GenQ --> Gen[Generation Lambda]
-    Gen --> LLM[OpenAI / Anthropic]
+    Gen --> LLM[OpenAI]
+    Gen -->|private validation job| Runner
     Gen --> Files
     API --> ExecQ[SQS: execution]
     ExecQ --> Dispatch[Dispatcher Lambda]
@@ -35,14 +36,14 @@ The browser polls `GET /jobs/{id}` for asynchronous generation and execution res
 | Component | Responsibility |
 | --- | --- |
 | **Frontend** | React/Monaco editor, file navigation, generation form, job polling, and result display. |
-| **API** | Authentication/authorization, workspaces, problems, job creation, quotas, and submissions. |
-| **Generator** | Calls OpenAI or Anthropic, validates the response, and packages generated problems. |
+| **API** | Authentication/authorization, workspaces, problems, job creation, and submissions. |
+| **Generator** | Calls OpenAI, validates the response via an isolated runner, and packages generated problems. |
 | **Runner** | Runs Python/pytest in a short-lived container and writes structured test results. |
 | **Infrastructure** | Terraform for AWS resources; GitHub Actions for builds and manual deployment. |
 
 ## Core flows
 
-**Generate problem:** Frontend → API → generation SQS → generation Lambda → LLM → validated problem package in S3 + metadata in DynamoDB → job status polled by frontend.
+**Generate problem:** Frontend → API → bounded generation SQS → generation Lambda → OpenAI → isolated runner validation → private problem package in S3 + owner metadata in DynamoDB → job status polled by frontend. At most one automatic package repair is attempted. Publish only after validation succeeds and make job transitions/publication idempotent across delivery retries.
 
 **Run or submit code:** Frontend → API → S3 submission snapshot + execution SQS → dispatcher → Fargate runner → S3 result → EventBridge/finalizer → DynamoDB job status → frontend polls for verdict.
 
@@ -51,7 +52,7 @@ The browser polls `GET /jobs/{id}` for asynchronous generation and execution res
 
 ## Data and problem packages
 
-- **DynamoDB:** users, problem metadata/ownership, workspace pointers, jobs, submission history, and quotas.
+- **DynamoDB:** users, problem metadata/ownership, workspace pointers, jobs, and submission history.
 - **Private artifacts S3 bucket:** problem packages, workspace snapshots, job inputs/results, and immutable submissions.
 - **SSM Parameter Store SecureString:** user-supplied provider API keys.
 - **Cognito:** invite-only accounts and verified user identity.
@@ -79,6 +80,6 @@ docs/                   API contracts and implementation notes
 - Never send hidden tests, reference solutions, API keys, or privileged AWS credentials to the browser.
 - Use least-privilege IAM, private S3 objects, per-job presigned URLs, and resource/time limits for execution.
 - Treat generated files and submitted Python as untrusted input. A Fargate task with a trusted runner is **not** a hardened sandbox by itself; do not claim safety against arbitrary hostile code.
-- Enforce per-user quotas and a global execution cap; handle duplicate messages, failed/stuck jobs, and retries safely.
+- Enforce global queue/runner capacity; handle duplicate messages, failed/stuck jobs, and retries safely. Generation has no daily or per-user limit.
 
 **Out of scope for MVP:** languages beyond Python, external Python packages, a full terminal, public registration, multi-round interviews, AI code review, and production-grade hostile-code isolation.

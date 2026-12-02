@@ -1,6 +1,6 @@
-# Execution handoff boundaries
+# Local-to-AWS handoff boundaries
 
-The local API now supports prebuilt problem **workspace, run, and submit** flows. The AWS work can preserve the HTTP shapes in `backend/README.md` and the job ZIP/result JSON in `services/runner/README.md`.
+The local API supports prebuilt and owner-scoped generated problems, generation, workspace, run, and submit. AWS work can preserve the HTTP shapes in `backend/README.md`, the package format in `docs/problem-package.md`, and the job ZIP/result JSON in `services/runner/README.md`.
 
 | Boundary | Local implementation | AWS replacement |
 | --- | --- | --- |
@@ -16,3 +16,16 @@ The API chooses `run` or `submit` and selects only the corresponding test files 
 The workspace contract uses an expected numeric revision. `GET` returns revision `0` and starter files when no saved workspace exists. `PUT` replaces the full editable file set only when the stored revision matches, then increments it. An AWS adapter should keep that compare-and-swap behavior so out-of-order autosave requests return `409` instead of losing newer edits.
 
 The local job store is intentionally volatile. In AWS, the job record, ZIP object, submission snapshot, and final result need durable IDs and retry-safe conditional transitions. Duplicate SQS deliveries and ECS STOPPED events must not overwrite a terminal verdict. The local tests in `backend/tests/` cover those transition and privacy rules without AWS credentials.
+
+## Generation handoff
+
+| Boundary | Local implementation | AWS replacement |
+| --- | --- | --- |
+| OpenAI key repository | `MemoryKeys` stores per-user keys in process memory. | SSM SecureString keyed by verified Cognito identity; API writes/deletes, generator reads. Resolve at each provider call, never place the key in a queued message. |
+| Provider | `OpenAIProvider` calls the Responses API; the `Provider` protocol permits fakes. | Use the same provider contract in generation Lambda, with an application-selected model and bounded call time/size. |
+| Admission and dispatch | `GenerationService` admits up to eight queued/running jobs and schedules a separate thread pool. | Bounded global SQS backlog/admission plus generation Lambda concurrency; persist a job before enqueueing and reconcile send failures. No per-user generation quota. |
+| Generation job state | `GenerationJobs` guards one start/finish per job in memory. | DynamoDB conditional state transitions and lease/timeout recovery for at-least-once SQS deliveries; expose only sanitized stages/results. |
+| Package repository | `LocalGeneratedPackages` writes an owner-scoped directory atomically. | Private S3 objects plus owner metadata in DynamoDB; stage artifacts under an unpublished key, then publish metadata conditionally by deterministic `g-{jobId}`. Never enumerate uncommitted artifacts. |
+| Validation | `PackageValidator` builds runner ZIPs and calls `LocalDockerExecutor`. | Dispatch the same `validate` archives to isolated Fargate runner tasks, await their results without running generated code in Lambda, and keep runner outputs private. Bound global validation execution capacity. |
+
+The local generation worker completes validation synchronously inside its own thread. AWS must persist its progress across asynchronous validation dispatch and completion (or use an explicitly bounded wait within the generation worker); a Lambda timeout must not leave a job permanently RUNNING. An already-sent OpenAI call can finish after a key is deleted, but the next repair call must re-read the key. Repeated delivery of a completed job must never call OpenAI again or republish a different package. Generated packages persist locally across server restarts, but in-memory generation jobs and keys do not.

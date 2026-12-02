@@ -19,12 +19,12 @@
 └── Makefile               # Common development commands
 ```
 
-Most component directories currently contain `.gitkeep` placeholders. The first
+Some infrastructure directories still contain `.gitkeep` placeholders. The first
 prebuilt exercise is in [`examples/task-store/`](examples/task-store/), with its
 package layout described in [`docs/problem-package.md`](docs/problem-package.md).
 Run `make help` to see the available development commands.
 
 The [runner guide](services/runner/README.md) shows how to build and execute the
 task-store exercise locally in Docker using the same job format planned for AWS.
-The [local API guide](backend/README.md) describes workspace save/load, run, and submit.
+The [local API guide](backend/README.md) describes generation with a saved OpenAI key, private problems, workspace save/load, run, and submit.
 The [frontend guide](frontend/README.md) describes the local React and Monaco UI.

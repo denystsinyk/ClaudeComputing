@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+*.tfstate
+*.tfstate.*
+backend/.local/
+frontend/dist/
+frontend/node_modules/
