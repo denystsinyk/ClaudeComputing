@@ -10,9 +10,13 @@ from urllib.parse import urlsplit
 
 from backend.api import MAX_REQUEST_BYTES, Api, Response, TokenAuth
 from backend.execution import JobLifecycle, LocalDispatcher
+from backend.generation import GenerationJobs, GenerationService, MemoryKeys
+from backend.generated_packages import LocalGeneratedPackages
 from backend.jobs import JobStore, LocalDockerExecutor
 from backend.submissions import LocalSubmissionStore
 from backend.workspaces import LocalWorkspaceStore
+from services.generator.provider import OpenAIProvider
+from services.generator.validation import PackageValidator
 
 
 def create_server(api: Api, port: int = 8080) -> ThreadingHTTPServer:
@@ -74,22 +78,32 @@ def main() -> None:
     )
     with ThreadPoolExecutor(max_workers=2) as scheduler:
         lifecycle = JobLifecycle(JobStore(), LocalSubmissionStore(database))
-        api = Api(
-            examples,
-            TokenAuth({token: "local-dev"}),
-            lifecycle,
-            LocalDispatcher(LocalDockerExecutor(), scheduler, lifecycle),
-            LocalWorkspaceStore(workspace_database),
-        )
-        server = create_server(api, port)
-        print(f"Local API: http://127.0.0.1:{server.server_port}", flush=True)
-        print(f"Local bearer token: {token}", flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.server_close()
+        keys = MemoryKeys()
+        generated = LocalGeneratedPackages(database.parent / "generated")
+        # Separate pools: generation workers may wait on Docker validation; execution workers
+        # never depend on a generation worker. Both are replaceable with SQS/Fargate adapters.
+        with ThreadPoolExecutor(max_workers=2) as generation_workers:
+            generation = GenerationService(
+                GenerationJobs(), keys, generated, OpenAIProvider(),
+                PackageValidator(LocalDockerExecutor()), generation_workers,
+            )
+            api = Api(
+                examples,
+                TokenAuth({token: "local-dev"}),
+                lifecycle,
+                LocalDispatcher(LocalDockerExecutor(), scheduler, lifecycle),
+                LocalWorkspaceStore(workspace_database),
+                generation, generated, keys,
+            )
+            server = create_server(api, port)
+            print(f"Local API: http://127.0.0.1:{server.server_port}", flush=True)
+            print(f"Local bearer token: {token}", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                server.server_close()
 
 
 if __name__ == "__main__":
