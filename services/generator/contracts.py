@@ -11,7 +11,7 @@ TOPICS = (
 STYLES = ("implementation", "debugging", "codebase_extension")
 DIFFICULTIES = ("easy", "medium", "hard")
 DURATIONS = (15, 30, 60)
-PROVIDERS = ("openai", "gemini", "groq")
+PROVIDERS = ("openai", "gemini", "groq", "nemotron")
 
 
 @dataclass(frozen=True)

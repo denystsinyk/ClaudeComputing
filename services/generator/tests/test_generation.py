@@ -12,7 +12,7 @@ from backend.problem_packages import PackageError
 from backend.jobs import LocalDockerExecutor
 from services.generator.contracts import GenerationRequest
 from services.generator.package import GeneratedPackage
-from services.generator.provider import GeminiProvider, GroqProvider, OpenAIProvider, ProviderError
+from services.generator.provider import GeminiProvider, GroqProvider, NemotronProvider, OpenAIProvider, ProviderError
 from services.generator.validation import PackageValidator, ValidationError
 from services.runner.runner import process_archive
 
@@ -232,3 +232,53 @@ def test_groq_rejects_truncated_response(monkeypatch):
     monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", truncated)
     with pytest.raises(ProviderError, match="groq_invalid_response"):
         GroqProvider().generate("groq-test", GenerationRequest.parse({"provider": "groq"}))
+
+
+def test_nemotron_adapter_uses_free_model_json_mode_and_bounded_output(monkeypatch):
+    calls = []
+
+    def fake_urlopen(call, timeout):
+        calls.append((call, timeout))
+        return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop", "message": {
+            "content": json.dumps(package_data())
+        }}]}).encode())
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", fake_urlopen)
+    request = GenerationRequest.parse({"provider": "nemotron", "topic": "systems_concepts"})
+    result = NemotronProvider().generate("nemotron-test", request)
+    assert result["title"] == "Build a cache"
+    call, timeout = calls[0]
+    assert call.full_url == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert call.get_header("Authorization") == "Bearer nemotron-test"
+    assert timeout == 90
+    payload = json.loads(call.data)
+    assert payload["model"] == "nvidia/nemotron-3-super-120b-a12b"
+    assert payload["response_format"] == {"type": "json_object"}
+    assert payload["max_tokens"] == 5500
+    assert "nemotron-test" not in json.dumps(payload)
+    assert request.resolved().provider == "nemotron"
+
+
+@pytest.mark.parametrize("status,code", [
+    (400, "nemotron_request_rejected"), (401, "nemotron_invalid_key"),
+    (404, "nemotron_model_unavailable"), (429, "nemotron_rate_limited"),
+    (503, "nemotron_unavailable"),
+])
+def test_nemotron_http_failures_are_safe(monkeypatch, status, code):
+    def rejected(call, timeout):
+        raise urllib.error.HTTPError(call.full_url, status, "private provider response", {}, None)
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", rejected)
+    with pytest.raises(ProviderError) as failure:
+        NemotronProvider().generate("nemotron-test", GenerationRequest.parse({"provider": "nemotron"}))
+    assert failure.value.code == code
+    assert "private" not in str(failure.value)
+
+
+def test_nemotron_rejects_truncated_response(monkeypatch):
+    def truncated(call, timeout):
+        return io.BytesIO(b'{"choices":[{"finish_reason":"length","message":{"content":"{}"}}]}')
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", truncated)
+    with pytest.raises(ProviderError, match="nemotron_invalid_response"):
+        NemotronProvider().generate("nemotron-test", GenerationRequest.parse({"provider": "nemotron"}))

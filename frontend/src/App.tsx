@@ -41,6 +41,13 @@ const generationErrors: Record<string, string> = {
   groq_rate_limited: 'Groq free-tier token or request limit reached. Check your Groq limits and try again later.',
   groq_unavailable: 'Groq is unavailable or the API server could not connect. Try again later.',
   groq_invalid_response: 'Groq returned an incomplete response. Try again.',
+  nemotron_key_required: 'Connect your Nemotron API key to generate a problem.',
+  nemotron_invalid_key: 'Nemotron rejected your key. Replace it and try again.',
+  nemotron_request_rejected: 'Nemotron rejected the generation request. Check the configured model and limits.',
+  nemotron_model_unavailable: 'The configured Nemotron model is unavailable. Try again later.',
+  nemotron_rate_limited: 'Nemotron free-tier limit reached. Check your NVIDIA limits and try again later.',
+  nemotron_unavailable: 'Nemotron is unavailable or the API server could not connect. Try again later.',
+  nemotron_invalid_response: 'Nemotron returned an incomplete response. Try again.',
   package_validation_failed: 'The problem failed validation after one repair attempt. Try again.',
   validation_unavailable: 'The isolated validation runner is unavailable. Try again later.',
   generation_capacity_reached: 'Generation capacity is full. Try again shortly.',
@@ -96,7 +103,7 @@ export default function App() {
   const [pollingGenerationId, setPollingGenerationId] = useState<string | null>(null)
 
   const dirty = Object.keys(files).some((name) => files[name] !== savedFiles[name])
-  const providerLabel = { openai: 'OpenAI', gemini: 'Gemini', groq: 'Groq' }[options.provider]
+  const providerLabel = { openai: 'OpenAI', gemini: 'Gemini', groq: 'Groq', nemotron: 'Nemotron' }[options.provider]
 
   useEffect(() => {
     if (!token) return
@@ -350,10 +357,10 @@ export default function App() {
           <aside className="problem-panel">
             <details className="generation-panel">
               <summary>Generate a problem</summary>
-              <p className="muted">Uses your saved provider key. The key stays in this API server's memory until deleted or restart. Generation and one repair may use two provider calls. Free tiers have provider-specific limits; Groq's token budget may limit large problems and repairs.</p>
+              <p className="muted">Uses your saved provider key. The key stays in this API server's memory until deleted or restart. Generation and one repair may use two provider calls. Free tiers have provider-specific limits; Nemotron's free trial may have limited rate capacity.</p>
               <label htmlFor="generation-provider">Provider</label>
               <select id="generation-provider" value={options.provider} onChange={(event) => setOptions({ ...options, provider: event.target.value as GenerationOptions['provider'] })}>
-                <option value="openai">OpenAI (billed API)</option><option value="gemini">Gemini (free tier available)</option><option value="groq">Groq (free tier available)</option>
+                <option value="openai">OpenAI (billed API)</option><option value="gemini">Gemini (free tier available)</option><option value="groq">Groq (free tier available)</option><option value="nemotron">Nemotron (free trial available)</option>
               </select>
               <form onSubmit={saveKey} className="generation-form">
                 <label htmlFor="provider-key">{providerLabel} API key · {keyConnected ? 'connected' : 'not connected'}</label>
