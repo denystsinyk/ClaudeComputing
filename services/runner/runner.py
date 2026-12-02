@@ -141,7 +141,7 @@ def _load_job(workspace: Path) -> tuple[str, str, int]:
     timeout = job.get("timeout_seconds")
     if not isinstance(job_id, str) or not JOB_ID_PATTERN.fullmatch(job_id):
         raise RunnerError("invalid_job_metadata")
-    if mode not in {"run", "submit"}:
+    if mode not in {"run", "submit", "validate"}:
         raise RunnerError("invalid_job_metadata")
     if type(timeout) is not int or not 1 <= timeout <= MAX_TIMEOUT_SECONDS:
         raise RunnerError("invalid_job_metadata")
@@ -237,6 +237,14 @@ def process_archive(data: bytes) -> dict:
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
             "LANG": "C.UTF-8",
         }
+        if mode == "validate":
+            # Compilation does not execute generated code. Keep it inside the runner.
+            try:
+                for source in (workspace / "submission").rglob("*.py"):
+                    compile(source.read_bytes(), str(source), "exec")
+            except (SyntaxError, UnicodeError, ValueError):
+                return _failed_result(job_id, mode, "invalid_python_syntax")
+
         command = [
             sys.executable,
             "-m",
@@ -249,6 +257,18 @@ def process_archive(data: bytes) -> dict:
         ]
 
         started = time.monotonic()
+        if mode == "validate":
+            try:
+                collected = subprocess.run(
+                    [*command[:6], "--collect-only", *command[6:]],
+                    cwd=workspace / "submission", env=environment,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=timeout, check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return _failed_result(job_id, mode, "timeout")
+            if collected.returncode != 0:
+                return _failed_result(job_id, mode, "test_collection_error")
         with output_log.open("wb") as log:
             process = subprocess.Popen(
                 command,

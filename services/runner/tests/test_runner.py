@@ -102,6 +102,29 @@ def test_timeout_is_a_failed_job() -> None:
     assert result["error"] == {"code": "timeout"}
 
 
+@pytest.mark.parametrize("source,expected", [
+    ("def broken(:\n", "invalid_python_syntax"),
+    ("raise RuntimeError('import failure')\n", "test_collection_error"),
+])
+def test_validation_rejects_syntax_and_collection_errors(source: str, expected: str) -> None:
+    result = process_archive(make_job({
+        "submission/task.py": source,
+        "tests/test_cases.py": "import task\ndef test_case(): assert True\n",
+    }, mode="validate"))
+    assert result["status"] == "FAILED"
+    assert result["error"]["code"] == expected
+
+
+def test_validation_distinguishes_actual_failures_from_errors() -> None:
+    result = process_archive(make_job({
+        "submission/task.py": "def value(): return 0\n",
+        "tests/test_cases.py": "from task import value\ndef test_case(): assert value() == 1\n",
+    }, mode="validate"))
+    assert result["status"] == "COMPLETED"
+    assert result["summary"]["failed"] == 1
+    assert result["summary"]["errors"] == 0
+
+
 def test_user_code_does_not_inherit_host_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "not-for-submitted-code")
     archive = make_job(
