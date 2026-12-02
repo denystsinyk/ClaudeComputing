@@ -252,17 +252,23 @@ def test_nemotron_adapter_uses_free_model_json_mode_and_bounded_output(monkeypat
     assert call.get_header("Authorization") == "Bearer nemotron-test"
     assert timeout == 90
     payload = json.loads(call.data)
-    assert payload["model"] == "nvidia/nemotron-3-super-120b-a12b"
+    assert payload["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
     assert payload["response_format"] == {"type": "json_object"}
     assert payload["max_tokens"] == 5500
     assert "nemotron-test" not in json.dumps(payload)
     assert request.resolved().provider == "nemotron"
 
 
+def test_nemotron_model_env_var_override(monkeypatch):
+    monkeypatch.setenv("SUDOSOLVER_NEMOTRON_MODEL", "nvidia/nemotron-3-nano-30b-a3b")
+    provider = NemotronProvider()
+    assert provider.model == "nvidia/nemotron-3-nano-30b-a3b"
+
+
 @pytest.mark.parametrize("status,code", [
     (400, "nemotron_request_rejected"), (401, "nemotron_invalid_key"),
-    (404, "nemotron_model_unavailable"), (429, "nemotron_rate_limited"),
-    (503, "nemotron_unavailable"),
+    (404, "nemotron_model_unavailable"), (410, "nemotron_model_end_of_life"),
+    (429, "nemotron_rate_limited"), (503, "nemotron_unavailable"),
 ])
 def test_nemotron_http_failures_are_safe(monkeypatch, status, code):
     def rejected(call, timeout):

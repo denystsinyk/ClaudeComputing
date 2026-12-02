@@ -43,6 +43,7 @@ const generationErrors: Record<string, string> = {
   groq_invalid_response: 'Groq returned an incomplete response. Try again.',
   nemotron_key_required: 'Connect your Nemotron API key to generate a problem.',
   nemotron_invalid_key: 'Nemotron rejected your key. Replace it and try again.',
+  nemotron_model_end_of_life: 'The configured Nemotron model is no longer available. Check NVIDIA NIM for a current model ID or set SUDOSOLVER_NEMOTRON_MODEL.',
   nemotron_request_rejected: 'Nemotron rejected the generation request. Check the configured model and limits.',
   nemotron_model_unavailable: 'The configured Nemotron model is unavailable. Try again later.',
   nemotron_rate_limited: 'Nemotron free-tier limit reached. Check your NVIDIA limits and try again later.',

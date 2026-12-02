@@ -6,6 +6,7 @@ import socket
 import ssl
 import urllib.error
 import urllib.request
+import os
 from typing import Protocol
 
 from services.generator.contracts import GenerationRequest
@@ -232,12 +233,12 @@ class GroqProvider:
 class NemotronProvider:
     """NVIDIA NIM Nemotron model using its OpenAI-compatible chat API."""
 
-    def __init__(self, model: str = "nvidia/nemotron-3-super-120b-a12b"):
-        self.model = model
+    def __init__(self, model: str | None = None):
+        self.model = model or os.environ.get("SUDOSOLVER_NEMOTRON_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
 
     def generate(self, key: str, request: GenerationRequest, previous: dict | None = None,
                  feedback: str | None = None) -> dict:
-        # NVIDIA NIM free tier is intended for evaluation/prototyping. Reserve
+        # NVIDIA NIM free trial is intended for evaluation/prototyping. Reserve
         # space for input and keep the initial package near the lower end of the
         # shared size rule.
         prompt = problem_prompt(request, previous, feedback) + (
@@ -263,7 +264,9 @@ class NemotronProvider:
             with urllib.request.urlopen(call, timeout=90) as response:
                 raw = response.read(1_000_001)
         except urllib.error.HTTPError as exc:
-            if exc.code in {401, 403}:
+            if exc.code == 410:
+                code = "nemotron_model_end_of_life"
+            elif exc.code in {401, 403}:
                 code = "nemotron_invalid_key"
             elif exc.code == 400:
                 code = "nemotron_request_rejected"
