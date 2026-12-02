@@ -1,6 +1,9 @@
 """Provider adapters using bounded HTTP calls and the same package contract."""
 
 import json
+import http.client
+import socket
+import ssl
 import urllib.error
 import urllib.request
 from typing import Protocol
@@ -12,6 +15,20 @@ class ProviderError(Exception):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+
+def _gemini_transport_error(exc: OSError) -> str:
+    """Classify the failure without exposing URLs, credentials, or provider text."""
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, ssl.SSLError):
+        return "gemini_tls_error"
+    if isinstance(reason, socket.gaierror):
+        return "gemini_dns_error"
+    if isinstance(reason, TimeoutError):
+        return "gemini_connection_timeout"
+    if isinstance(reason, (ConnectionError, http.client.RemoteDisconnected)):
+        return "gemini_connection_closed"
+    return "gemini_connection_error"
 
 
 class Provider(Protocol):
@@ -131,7 +148,7 @@ class GeminiProvider:
                 code = "gemini_unavailable"
             raise ProviderError(code) from exc
         except (OSError, TimeoutError) as exc:
-            raise ProviderError("gemini_connection_error") from exc
+            raise ProviderError(_gemini_transport_error(exc)) from exc
         if len(raw) > 1_000_000:
             raise ProviderError("gemini_invalid_response")
         try:

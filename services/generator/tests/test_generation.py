@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import socket
+import ssl
 import urllib.error
 from zipfile import ZipFile
 
@@ -156,6 +158,23 @@ def test_gemini_http_failures_are_categorized_without_provider_details(monkeypat
     def rejected(call, timeout):
         raise urllib.error.HTTPError(call.full_url, status, "private provider response", {}, None)
     monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", rejected)
+    with pytest.raises(ProviderError) as failure:
+        GeminiProvider().generate("gemini-test", GenerationRequest.parse({"provider": "gemini"}))
+    assert failure.value.code == code
+    assert "private" not in str(failure.value)
+
+
+@pytest.mark.parametrize("reason,code", [
+    (ssl.SSLCertVerificationError("private certificate detail"), "gemini_tls_error"),
+    (socket.gaierror("private DNS detail"), "gemini_dns_error"),
+    (TimeoutError("private timeout detail"), "gemini_connection_timeout"),
+    (ConnectionResetError("private reset detail"), "gemini_connection_closed"),
+    (OSError("private transport detail"), "gemini_connection_error"),
+])
+def test_gemini_transport_failures_are_categorized_without_details(monkeypatch, reason, code):
+    def failed(call, timeout):
+        raise urllib.error.URLError(reason)
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", failed)
     with pytest.raises(ProviderError) as failure:
         GeminiProvider().generate("gemini-test", GenerationRequest.parse({"provider": "gemini"}))
     assert failure.value.code == code
