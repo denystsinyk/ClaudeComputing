@@ -113,8 +113,12 @@ class GeminiProvider:
             with urllib.request.urlopen(call, timeout=90) as response:
                 raw = response.read(1_000_001)
         except urllib.error.HTTPError as exc:
-            if exc.code in {400, 401, 403}:
-                code = "gemini_key_or_model_unavailable"
+            if exc.code == 400:
+                code = "gemini_request_rejected"
+            elif exc.code == 401:
+                code = "gemini_invalid_key"
+            elif exc.code == 403:
+                code = "gemini_project_unavailable"
             elif exc.code == 402:
                 code = "gemini_payment_required"
             elif exc.code == 404:

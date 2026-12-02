@@ -144,6 +144,9 @@ def test_gemini_adapter_uses_key_header_and_json_mode(monkeypatch):
 
 
 @pytest.mark.parametrize("status,code", [
+    (400, "gemini_request_rejected"),
+    (401, "gemini_invalid_key"),
+    (403, "gemini_project_unavailable"),
     (402, "gemini_payment_required"),
     (404, "gemini_model_unavailable"),
     (429, "gemini_rate_limited"),
