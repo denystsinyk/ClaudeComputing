@@ -129,8 +129,11 @@ def test_gemini_adapter_uses_key_header_and_json_mode(monkeypatch):
     sent = json.loads(calls[0][0].data)
     assert sent["generationConfig"]["responseMimeType"] == "application/json"
     assert calls[0][0].get_header("X-goog-api-key") == "gemini-test"
-    assert "gemini-3.8-flash:generateContent" in calls[0][0].full_url
+    assert "gemini-3.6-flash:generateContent" in calls[0][0].full_url
     assert calls[0][1] == 90
+
+    with pytest.raises(ValueError, match="unsupported Gemini free-tier model"):
+        GeminiProvider("gemini-4-carbon")
 
     def limited(request, timeout):
         raise urllib.error.HTTPError(request.full_url, 429, "private", {}, None)

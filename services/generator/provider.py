@@ -111,7 +111,11 @@ class OpenAIProvider:
 class GeminiProvider:
     """Gemini Developer API free-tier-compatible text generation, no billing setup required."""
 
-    def __init__(self, model: str = "gemini-3.8-flash"):
+    FREE_FLASH_MODELS = ("gemini-3.6-flash", "gemini-3.8-flash")
+
+    def __init__(self, model: str = "gemini-3.6-flash"):
+        if model not in self.FREE_FLASH_MODELS:
+            raise ValueError("unsupported Gemini free-tier model")
         self.model = model
 
     def generate(self, key: str, request: GenerationRequest, previous: dict | None = None,

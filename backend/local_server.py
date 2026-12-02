@@ -83,8 +83,10 @@ def main() -> None:
         # Separate pools: generation workers may wait on Docker validation; execution workers
         # never depend on a generation worker. Both are replaceable with SQS/Fargate adapters.
         with ThreadPoolExecutor(max_workers=2) as generation_workers:
+            gemini_model = os.environ.get("SUDOSOLVER_GEMINI_MODEL", "gemini-3.6-flash")
             generation = GenerationService(
-                GenerationJobs(), keys, generated, {"openai": OpenAIProvider(), "gemini": GeminiProvider()},
+                GenerationJobs(), keys, generated,
+                {"openai": OpenAIProvider(), "gemini": GeminiProvider(gemini_model)},
                 PackageValidator(LocalDockerExecutor()), generation_workers,
             )
             api = Api(
@@ -97,6 +99,7 @@ def main() -> None:
             )
             server = create_server(api, port)
             print(f"Local API: http://127.0.0.1:{server.server_port}", flush=True)
+            print(f"Gemini model: {gemini_model}", flush=True)
             print(f"Local bearer token: {token}", flush=True)
             try:
                 server.serve_forever()
