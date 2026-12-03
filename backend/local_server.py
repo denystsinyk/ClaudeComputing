@@ -15,7 +15,7 @@ from backend.generated_packages import LocalGeneratedPackages
 from backend.jobs import JobStore, LocalDockerExecutor
 from backend.submissions import LocalSubmissionStore
 from backend.workspaces import LocalWorkspaceStore
-from services.generator.provider import GeminiProvider, GroqProvider, NemotronProvider, OpenAIProvider
+from services.generator.provider import GeminiProvider, GroqProvider, NemotronProvider, OpenAIProvider, OpenRouterProvider
 from services.generator.validation import PackageValidator
 
 
@@ -88,7 +88,8 @@ def main() -> None:
             generation = GenerationService(
                 GenerationJobs(), keys, generated,
                 {"openai": OpenAIProvider(), "gemini": GeminiProvider(gemini_model),
-                 "groq": GroqProvider(), "nemotron": NemotronProvider(nemotron_model)},
+                 "groq": GroqProvider(), "nemotron": NemotronProvider(nemotron_model),
+                 "openrouter": OpenRouterProvider()},
                 PackageValidator(LocalDockerExecutor()), generation_workers,
             )
             api = Api(

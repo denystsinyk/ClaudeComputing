@@ -4,7 +4,7 @@
 
 ## Overview
 
-SudoSolver is an invite-only browser app for practicing practical Python software engineering interviews. Users can browse prebuilt problems or generate new ones with their own OpenAI, Gemini, Groq, or Nemotron API key, edit multiple files, run visible tests, submit against hidden tests, and resume saved work.
+SudoSolver is an invite-only browser app for practicing practical Python software engineering interviews. Users can browse prebuilt problems or generate new ones with their own OpenAI, Gemini, Groq, Nemotron, or OpenRouter API key, edit multiple files, run visible tests, submit against hidden tests, and resume saved work.
 
 ## System design
 
@@ -16,7 +16,7 @@ flowchart TD
     API <--> Files[(Private S3: problems, code, results)]
     API --> GenQ[SQS: generation]
     GenQ --> Gen[Generation Lambda]
-    Gen --> LLM[OpenAI / Gemini / Groq / Nemotron]
+    Gen --> LLM[OpenAI / Gemini / Groq / Nemotron / OpenRouter]
     Gen -->|private validation job| Runner
     Gen --> Files
     API --> ExecQ[SQS: execution]
@@ -43,7 +43,7 @@ The browser polls `GET /jobs/{id}` for asynchronous generation and execution res
 
 ## Core flows
 
-**Generate problem:** Frontend → API → bounded generation SQS → generation Lambda → selected provider (OpenAI/Gemini/Groq/Nemotron) → isolated runner validation → private problem package in S3 + owner metadata in DynamoDB → job status polled by frontend. At most one automatic package repair is attempted. Publish only after validation succeeds and make job transitions/publication idempotent across delivery retries.
+**Generate problem:** Frontend → API → bounded generation SQS → generation Lambda → selected provider (OpenAI/Gemini/Groq/Nemotron/OpenRouter) → isolated runner validation → private problem package in S3 + owner metadata in DynamoDB → job status polled by frontend. At most one automatic package repair is attempted. Publish only after validation succeeds and make job transitions/publication idempotent across delivery retries.
 
 **Run or submit code:** Frontend → API → S3 submission snapshot + execution SQS → dispatcher → Fargate runner → S3 result → EventBridge/finalizer → DynamoDB job status → frontend polls for verdict.
 

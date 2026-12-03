@@ -51,6 +51,15 @@ const generationErrors: Record<string, string> = {
   nemotron_output_truncated: 'Nemotron output was cut off before finishing. Try again with a smaller scope.',
   nemotron_incomplete: 'Nemotron returned an incomplete response. Try again.',
   nemotron_invalid_response: 'Nemotron returned invalid JSON. Try again.',
+  openrouter_key_required: 'Connect your OpenRouter API key to generate a problem.',
+  openrouter_invalid_key: 'OpenRouter rejected your key. Replace it and try again.',
+  openrouter_request_rejected: 'OpenRouter rejected the generation request. Check the configured model and limits.',
+  openrouter_model_unavailable: 'The configured OpenRouter model is unavailable. Try again later.',
+  openrouter_rate_limited: 'OpenRouter free-tier limit reached. Check your OpenRouter limits and try again later.',
+  openrouter_unavailable: 'OpenRouter is unavailable or the API server could not connect. Try again later.',
+  openrouter_output_truncated: 'OpenRouter output was cut off before finishing. Try again with a smaller scope.',
+  openrouter_incomplete: 'OpenRouter returned an incomplete response. Try again.',
+  openrouter_invalid_response: 'OpenRouter returned invalid JSON. Try again.',
   package_validation_failed: 'The problem failed validation after one repair attempt. Try again.',
   validation_unavailable: 'The isolated validation runner is unavailable. Try again later.',
   generation_capacity_reached: 'Generation capacity is full. Try again shortly.',
@@ -106,7 +115,7 @@ export default function App() {
   const [pollingGenerationId, setPollingGenerationId] = useState<string | null>(null)
 
   const dirty = Object.keys(files).some((name) => files[name] !== savedFiles[name])
-  const providerLabel = { openai: 'OpenAI', gemini: 'Gemini', groq: 'Groq', nemotron: 'Nemotron' }[options.provider]
+  const providerLabel = { openai: 'OpenAI', gemini: 'Gemini', groq: 'Groq', nemotron: 'Nemotron', openrouter: 'OpenRouter' }[options.provider]
 
   useEffect(() => {
     if (!token) return
@@ -360,10 +369,10 @@ export default function App() {
           <aside className="problem-panel">
             <details className="generation-panel">
               <summary>Generate a problem</summary>
-              <p className="muted">Uses your saved provider key. The key stays in this API server's memory until deleted or restart. Generation and one repair may use two provider calls. Free tiers have provider-specific limits; Nemotron's free trial may have limited rate capacity.</p>
+              <p className="muted">Uses your saved provider key. The key stays in this API server's memory until deleted or restart. Generation and one repair may use two provider calls. Free tiers have provider-specific limits; OpenRouter free models rotate, so problem quality can vary more than with a fixed model.</p>
               <label htmlFor="generation-provider">Provider</label>
               <select id="generation-provider" value={options.provider} onChange={(event) => setOptions({ ...options, provider: event.target.value as GenerationOptions['provider'] })}>
-                <option value="openai">OpenAI (billed API)</option><option value="gemini">Gemini (free tier available)</option><option value="groq">Groq (free tier available)</option><option value="nemotron">Nemotron (free trial available)</option>
+                <option value="openai">OpenAI (billed API)</option><option value="gemini">Gemini (free tier available)</option><option value="groq">Groq (free tier available)</option><option value="nemotron">Nemotron (free trial available)</option><option value="openrouter">OpenRouter (free tier available)</option>
               </select>
               <form onSubmit={saveKey} className="generation-form">
                 <label htmlFor="provider-key">{providerLabel} API key · {keyConnected ? 'connected' : 'not connected'}</label>

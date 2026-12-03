@@ -50,7 +50,7 @@ export interface Job {
 }
 
 export interface GenerationOptions {
-  provider: 'openai' | 'gemini' | 'groq' | 'nemotron'
+  provider: 'openai' | 'gemini' | 'groq' | 'nemotron' | 'openrouter'
   topic: string
   style: string
   difficulty: 'easy' | 'medium' | 'hard'

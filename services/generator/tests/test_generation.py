@@ -12,7 +12,7 @@ from backend.problem_packages import PackageError
 from backend.jobs import LocalDockerExecutor
 from services.generator.contracts import GenerationRequest
 from services.generator.package import GeneratedPackage
-from services.generator.provider import GeminiProvider, GroqProvider, NemotronProvider, OpenAIProvider, ProviderError
+from services.generator.provider import GeminiProvider, GroqProvider, NemotronProvider, OpenAIProvider, OpenRouterProvider, ProviderError
 from services.generator.validation import PackageValidator, ValidationError
 from services.runner.runner import process_archive
 
@@ -297,3 +297,62 @@ def test_nemotron_rejects_incomplete_response(monkeypatch):
     monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", incomplete)
     with pytest.raises(ProviderError, match="nemotron_incomplete"):
         NemotronProvider().generate("nemotron-test", GenerationRequest.parse({"provider": "nemotron"}))
+
+
+def test_openrouter_adapter_uses_free_router_and_bounded_output(monkeypatch):
+    calls = []
+
+    def fake_urlopen(call, timeout):
+        calls.append((call, timeout))
+        return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop", "message": {
+            "content": json.dumps(package_data())
+        }}]}).encode())
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", fake_urlopen)
+    request = GenerationRequest.parse({"provider": "openrouter", "topic": "systems_concepts"})
+    result = OpenRouterProvider().generate("openrouter-test", request)
+    assert result["title"] == "Build a cache"
+    call, timeout = calls[0]
+    assert call.full_url == "https://openrouter.ai/api/v1/chat/completions"
+    assert call.get_header("Authorization") == "Bearer openrouter-test"
+    assert timeout == 90
+    payload = json.loads(call.data)
+    assert payload["model"] == "openrouter/free"
+    assert payload["response_format"] == {"type": "json_object"}
+    assert payload["max_tokens"] == 5500
+    assert "openrouter-test" not in json.dumps(payload)
+    assert request.resolved().provider == "openrouter"
+
+
+@pytest.mark.parametrize("status,code", [
+    (400, "openrouter_request_rejected"), (401, "openrouter_invalid_key"),
+    (404, "openrouter_model_unavailable"), (429, "openrouter_rate_limited"),
+    (503, "openrouter_unavailable"),
+])
+def test_openrouter_http_failures_are_safe(monkeypatch, status, code):
+    def rejected(call, timeout):
+        raise urllib.error.HTTPError(call.full_url, status, "private provider response", {}, None)
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", rejected)
+    with pytest.raises(ProviderError) as failure:
+        OpenRouterProvider().generate("openrouter-test", GenerationRequest.parse({"provider": "openrouter"}))
+    assert failure.value.code == code
+    assert "private" not in str(failure.value)
+
+
+def test_openrouter_rejects_truncated_response(monkeypatch):
+    def truncated(call, timeout):
+        return io.BytesIO(b'{"choices":[{"finish_reason":"length","message":{"content":"{}"}}]}')
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", truncated)
+    with pytest.raises(ProviderError, match="openrouter_output_truncated"):
+        OpenRouterProvider().generate("openrouter-test", GenerationRequest.parse({"provider": "openrouter"}))
+
+
+def test_openrouter_rejects_incomplete_response(monkeypatch):
+    def incomplete(call, timeout):
+        return io.BytesIO(b'{"choices":[{"finish_reason":"content_filter","message":{"content":"{}"}}]}')
+
+    monkeypatch.setattr("services.generator.provider.urllib.request.urlopen", incomplete)
+    with pytest.raises(ProviderError, match="openrouter_incomplete"):
+        OpenRouterProvider().generate("openrouter-test", GenerationRequest.parse({"provider": "openrouter"}))

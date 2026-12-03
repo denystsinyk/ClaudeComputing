@@ -132,6 +132,7 @@ it.each([
   { provider: 'gemini', label: 'Gemini', key: 'gemini-test', error: 'gemini_rate_limited', message: 'Gemini free-tier limit reached' },
   { provider: 'groq', label: 'Groq', key: 'groq-test', error: 'groq_rate_limited', message: 'Groq free-tier token or request limit reached' },
   { provider: 'nemotron', label: 'Nemotron', key: 'nemotron-test', error: 'nemotron_rate_limited', message: 'Nemotron free-tier limit reached' },
+  { provider: 'openrouter', label: 'OpenRouter', key: 'openrouter-test', error: 'openrouter_rate_limited', message: 'OpenRouter free-tier limit reached' },
 ])('connects a $label key separately and routes generation', async ({ provider, label, key, error, message }) => {
   const calls: Array<{ method: string; path: string; body?: unknown }> = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, options: RequestInit) => {
