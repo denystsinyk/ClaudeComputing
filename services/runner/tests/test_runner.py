@@ -1,10 +1,13 @@
 import io
 import json
+import urllib.error
+from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
 from build_example_job import build_job
+import runner
 from runner import RunnerError, process_archive, read_input, write_result
 
 
@@ -158,3 +161,57 @@ def test_https_transport_uses_get_and_json_put(monkeypatch: pytest.MonkeyPatch) 
     assert requests[1][0].get_method() == "PUT"
     assert requests[1][0].get_header("Content-type") == "application/json"
     assert json.loads(requests[1][0].data) == {"status": "COMPLETED"}
+
+
+def test_https_put_retries_transient_server_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = 0
+
+    def flaky_urlopen(request, timeout):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise urllib.error.HTTPError(request.full_url, 503, "unavailable", {}, None)
+        return io.BytesIO(b"")
+
+    monkeypatch.setattr("runner.urllib.request.urlopen", flaky_urlopen)
+    monkeypatch.setattr("runner.time.sleep", lambda _: None)
+
+    write_result("https://example.invalid/output?X-Amz-Signature=secret", {"status": "COMPLETED"})
+    assert attempts == 2
+
+
+def test_https_put_failure_raises_sanitized_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing_urlopen(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 403, "denied", {}, None)
+
+    monkeypatch.setattr("runner.urllib.request.urlopen", failing_urlopen)
+
+    with pytest.raises(RunnerError, match="output_upload_failed") as exc_info:
+        write_result("https://example.invalid/output?X-Amz-Signature=secret", {"status": "COMPLETED"})
+    assert "secret" not in str(exc_info.value)
+
+
+def test_main_emits_structured_log_without_code_or_urls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    input_zip = tmp_path / "job.zip"
+    output_json = tmp_path / "result.json"
+    input_zip.write_bytes(build_job("submit", "reference", "log-job-1"))
+
+    monkeypatch.setenv("RUNNER_INPUT", str(input_zip))
+    monkeypatch.setenv("RUNNER_OUTPUT", str(output_json))
+    monkeypatch.setenv("SUDOSOLVER_JOB_ID", "log-job-1")
+
+    assert runner.main() == 0
+    captured = capsys.readouterr()
+    log_entry = json.loads(captured.err.strip().splitlines()[-1])
+
+    assert log_entry["service"] == "sudosolver-runner"
+    assert log_entry["event"] == "runner_finished"
+    assert log_entry["jobId"] == "log-job-1"
+    assert log_entry["mode"] == "submit"
+    assert log_entry["status"] == "COMPLETED"
+    assert log_entry["verdict"] == "PASS"
+    assert isinstance(log_entry["duration_ms"], int)
+    assert "hidden_cases" not in captured.err
+    assert "TaskStore" not in captured.err
