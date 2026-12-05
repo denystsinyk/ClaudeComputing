@@ -1,0 +1,41 @@
+[project]
+name = "sudosolver"
+version = "0.1.0"
+description = "SudoSolver practical Python interview practice platform"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "boto3>=1.35.0",
+    "moto[dynamodb,ecs,s3,sqs]>=5.0.0",
+    "pytest>=9.0.0",
+    "ruff>=0.8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = [
+    "backend/tests",
+    "services/generator/tests",
+    "services/runner/tests",
+]
+pythonpath = [
+    ".",
+    "services/runner",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+exclude = ["examples"]
+
+[tool.ruff.lint]
+select = ["E9", "F", "B", "I"]
+ignore = ["B904"]
+
+[tool.ruff.lint.per-file-ignores]
+"backend/*.py" = ["B", "I"]
+"backend/tests/test_api.py" = ["B", "I"]
+"backend/tests/test_generation_api.py" = ["B", "I", "F401"]
+"backend/generated_packages.py" = ["B", "I", "F401"]
+"services/**" = ["B", "I"]

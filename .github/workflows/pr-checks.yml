@@ -1,0 +1,99 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend Test & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  python:
+    name: Python Lint & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - run: uv sync --dev
+      - run: uv run ruff check .
+      - run: uv run pytest
+
+  runner-docker:
+    name: Runner Container Smoke Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: docker build -t sudosolver-runner:ci services/runner
+
+      - name: Run task-store reference fixture inside runner container
+        run: |
+          mkdir -p services/runner/.local/input services/runner/.local/output
+          python3 services/runner/build_example_job.py \
+            --mode run \
+            --solution reference \
+            --output services/runner/.local/input/job.zip
+          docker run --rm --read-only --network none --cap-drop ALL \
+            --security-opt no-new-privileges --pids-limit 64 \
+            --memory 256m --cpus 1 --tmpfs /tmp:rw,nosuid,size=32m \
+            --user "$(id -u):$(id -g)" \
+            --mount type=bind,src="${PWD}/services/runner/.local/input",dst=/input,readonly \
+            --mount type=bind,src="${PWD}/services/runner/.local/output",dst=/output \
+            -e RUNNER_INPUT=/input/job.zip \
+            -e RUNNER_OUTPUT=/output/result.json \
+            sudosolver-runner:ci
+          python3 -c '
+          import json
+          result = json.load(open("services/runner/.local/output/result.json"))
+          assert result["status"] == "COMPLETED", result
+          assert result["verdict"] == "PASS", result
+          '
+
+  terraform:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infra
+
+      - name: Validate dev root module if present
+        run: |
+          if ls infra/environments/dev/*.tf >/dev/null 2>&1; then
+            terraform -chdir=infra/environments/dev init -backend=false
+            terraform -chdir=infra/environments/dev validate
+          else
+            echo "No Terraform root module in infra/environments/dev yet; skipping validate."
+          fi
