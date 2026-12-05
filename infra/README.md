@@ -1,0 +1,60 @@
+# SudoSolver AWS Infrastructure (`infra/`)
+
+Terraform declarations for the `dev` AWS environment (`RFC.md` Target Architecture).
+
+## Module layout
+
+- `modules/networking`: VPC, private subnets, S3 Gateway Endpoint (`$0`), and toggleable ECR/Logs Interface VPC Endpoints (`single_az_endpoints = true` by default to minimize course credit usage; no NAT Gateways).
+- `modules/data`: `SudoSolver` DynamoDB table (`PK`, `SK`, `GSI1`) and private S3 artifacts bucket with lifecycle expiration on `jobs/*`.
+- `modules/queues`: `execution` and `generation` SQS queues with dead-letter queues.
+- `modules/execution`: ECR repository, CloudWatch Log Groups, ECS Cluster, Fargate runner task definition (no task IAM role, read-only rootfs, dropped capabilities), Dispatcher Lambda, Finalizer Lambda, and EventBridge rules.
+- `modules/api_auth`: Invite-only Cognito User Pool (`allow_admin_create_user_only = true`), API Gateway HTTP API with Cognito JWT authorizer, and API/Generation Lambdas (using placeholder zips until AWS API/Generation handlers are plugged in).
+- `modules/frontend`: Private S3 static site bucket + CloudFront distribution with Origin Access Control (OAC).
+- `modules/oidc_github`: GitHub Actions OIDC provider and scoped `ecr-push` / `deploy` IAM roles (no long-lived AWS keys in GitHub secrets).
+- `environments/dev`: Root module wiring all components together.
+
+## Account migration note
+
+The target deployment account is **Sean Milliken's AWS account**. Placeholders (`sudosolver-tfstate-placeholder-acct`) are used in `backend.hcl.example`. Because account IDs are resolved dynamically via `aws_caller_identity`, migrating from a temporary test account to Sean's account only requires running `bootstrap_state.sh` in Sean's account and updating `backend.hcl` / GitHub repository variables.
+
+## Fresh-clone bootstrap & deployment
+
+Prerequisites: Terraform `>= 1.10.0`, AWS CLI v2, Docker, and an authorized AWS IAM identity.
+
+1. **Bootstrap the Terraform state bucket** (once per AWS account):
+   ```sh
+   ./infra/scripts/bootstrap_state.sh
+   ```
+2. **Configure backend and variables**:
+   ```sh
+   cp infra/environments/dev/backend.hcl.example infra/environments/dev/backend.hcl
+   cp infra/environments/dev/terraform.tfvars.example infra/environments/dev/terraform.tfvars
+   # Edit backend.hcl with the bucket printed by bootstrap_state.sh
+   ```
+3. **Package the Python execution Lambdas (`Dispatcher` and `Finalizer`)**:
+   ```sh
+   ./infra/scripts/package_lambdas.sh
+   ```
+4. **Initialize, review plan, and apply**:
+   ```sh
+   terraform -chdir=infra/environments/dev init -backend-config=backend.hcl
+   terraform -chdir=infra/environments/dev plan
+   terraform -chdir=infra/environments/dev apply
+   ```
+5. **Create an invite-only Cognito test user** (public self-signup is disabled):
+   ```sh
+   POOL_ID="$(terraform -chdir=infra/environments/dev output -raw cognito_user_pool_id)"
+   aws cognito-idp admin-create-user --user-pool-id "$POOL_ID" --username "student@example.edu"
+   ```
+6. **Clean up between work sessions to save AWS credits** (interface VPC endpoints accrue ~$21.60/month in single-AZ mode while provisioned):
+   ```sh
+   terraform -chdir=infra/environments/dev destroy
+   ```
+
+## Validation without AWS credentials
+
+```sh
+terraform fmt -check -recursive infra
+terraform -chdir=infra/environments/dev init -backend=false
+terraform -chdir=infra/environments/dev validate
+```

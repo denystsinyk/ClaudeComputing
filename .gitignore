@@ -8,9 +8,12 @@ __pycache__/
 *.tfstate
 *.tfstate.*
 .terraform/
+.terraform.lock.hcl
 *.tfplan
 backend.hcl
 terraform.tfvars
+infra/build/
+infra/**/.terraform-placeholder*.zip
 backend/.local/
 frontend/dist/
 frontend/node_modules/
