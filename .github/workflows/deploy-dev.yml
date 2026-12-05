@@ -1,0 +1,106 @@
+name: Deploy Dev Stack (Manual OIDC)
+
+on:
+  workflow_dispatch:
+    inputs:
+      terraform_action:
+        description: "Terraform action to execute"
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+      runner_image_tag:
+        description: "ECR runner image tag to deploy"
+        type: string
+        default: latest
+      deploy_frontend:
+        description: "Build and publish React frontend to S3/CloudFront after apply"
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Terraform ${{ inputs.terraform_action }} & Frontend Sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify required GitHub repository variables
+        run: |
+          for var_name in AWS_DEPLOY_ROLE_ARN TF_STATE_BUCKET; do
+            if [ -z "${!var_name}" ]; then
+              echo "Missing GitHub Actions variable: ${var_name}. See infra/README.md." >&2
+              exit 1
+            fi
+          done
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Package Python execution Lambdas
+        run: ./infra/scripts/package_lambdas.sh
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.4"
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        run: |
+          terraform -chdir=infra/environments/dev init \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=dev/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}" \
+            -backend-config="use_lockfile=true" \
+            -backend-config="encrypt=true"
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Terraform Plan
+        run: |
+          terraform -chdir=infra/environments/dev plan \
+            -var="aws_region=${AWS_REGION}" \
+            -var="runner_image_tag=${RUNNER_IMAGE_TAG}" \
+            -out=tfplan
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          RUNNER_IMAGE_TAG: ${{ inputs.runner_image_tag }}
+
+      - name: Terraform Apply
+        if: ${{ inputs.terraform_action == 'apply' }}
+        run: terraform -chdir=infra/environments/dev apply -auto-approve tfplan
+
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.terraform_action == 'apply' && inputs.deploy_frontend }}
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build & Publish Frontend to S3 + CloudFront
+        if: ${{ inputs.terraform_action == 'apply' && inputs.deploy_frontend }}
+        run: |
+          API_URL="$(terraform -chdir=infra/environments/dev output -raw api_gateway_url)"
+          FRONTEND_BUCKET="$(terraform -chdir=infra/environments/dev output -raw frontend_bucket_name)"
+          DISTRIBUTION_ID="$(terraform -chdir=infra/environments/dev output -raw cloudfront_distribution_id)"
+
+          npm --prefix frontend ci
+          VITE_API_BASE_URL="${API_URL}" npm --prefix frontend run build
+          aws s3 sync frontend/dist/ "s3://${FRONTEND_BUCKET}/" --delete
+          aws cloudfront create-invalidation --distribution-id "${DISTRIBUTION_ID}" --paths "/*"
