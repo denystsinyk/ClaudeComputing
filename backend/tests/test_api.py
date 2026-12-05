@@ -138,6 +138,28 @@ def test_catalog_detail_and_run_job(app) -> None:
     assert metadata["job_id"] == job_id
 
 
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/problems/generate"),
+        ("GET", "/settings/keys/openrouter"),
+        ("PUT", "/settings/keys/openrouter"),
+        ("DELETE", "/settings/keys/openrouter"),
+        ("GET", "/problems/g-legacy"),
+        ("GET", "/problems/g-legacy/workspace"),
+        ("GET", "/problems/g-legacy/submissions"),
+        ("POST", "/problems/g-legacy/run"),
+        ("POST", "/problems/g-legacy/submit"),
+    ],
+)
+def test_removed_generation_routes_return_not_found(app, method: str, path: str) -> None:
+    api, scheduler, _ = app
+    response = api.handle(method, path, "Bearer alice-token", b"{}")
+    assert response.status == 404
+    assert response.payload == {"error": {"code": "not_found"}}
+    assert not scheduler.tasks
+
+
 def test_identity_and_job_ownership(app) -> None:
     api, _, _ = app
     files = starter_files(api)

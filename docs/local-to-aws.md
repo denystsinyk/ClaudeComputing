@@ -1,10 +1,11 @@
 # Local-to-AWS handoff boundaries
 
-The local API supports prebuilt and owner-scoped generated problems, generation, workspace, run, and submit. AWS work can preserve the HTTP shapes in `backend/README.md`, the package format in `docs/problem-package.md`, and the job ZIP/result JSON in `services/runner/README.md`.
+The local API supports the team-authored problem catalog, workspace, run, and submit. AWS work can preserve the HTTP shapes in `backend/README.md`, the package format in `docs/problem-package.md`, and the job ZIP/result JSON in `services/runner/README.md`.
 
 | Boundary | Local implementation | AWS replacement |
 | --- | --- | --- |
 | Identity verifier | `TokenAuth` maps a server-issued token to a user ID. | Verify Cognito JWT claims; never use a client-provided user ID. |
+| Problem catalog | `backend/problem_packages.py` loads versioned packages from `examples/`. | Load the same package format from private object storage and keep the browser projection limited to visible fields. |
 | Job repository | `JobStore` keeps guarded state in memory. | DynamoDB conditional writes for create/start/finish and owner lookup. |
 | Submission repository | `LocalSubmissionStore` stores private snapshots and summary history in SQLite. | Private S3 snapshots plus DynamoDB metadata/history. |
 | Workspace repository | `LocalWorkspaceStore` stores each user's latest files and revision in SQLite. | Private S3 snapshot plus DynamoDB revision/pointer with a conditional update. |
@@ -17,15 +18,4 @@ The workspace contract uses an expected numeric revision. `GET` returns revision
 
 The local job store is intentionally volatile. In AWS, the job record, ZIP object, submission snapshot, and final result need durable IDs and retry-safe conditional transitions. Duplicate SQS deliveries and ECS STOPPED events must not overwrite a terminal verdict. The local tests in `backend/tests/` cover those transition and privacy rules without AWS credentials.
 
-## Generation handoff
-
-| Boundary | Local implementation | AWS replacement |
-| --- | --- | --- |
-| Provider key repository | `MemoryKeys` stores per-user, per-provider keys in process memory. | SSM SecureString keyed by verified Cognito identity and allowlisted provider; API writes/deletes, generator reads. Resolve at each provider call, never place the key in a queued message. |
-| Provider | `OpenAIProvider` calls the Responses API; `GeminiProvider` calls Gemini GenerateContent; `GroqProvider` calls Groq's OpenAI-compatible chat endpoint; `NemotronProvider` calls NVIDIA NIM's OpenAI-compatible chat endpoint; `OpenRouterProvider` calls OpenRouter's OpenAI-compatible chat endpoint with bounded output tokens. All implement the `Provider` protocol. | Use the same provider contract in generation Lambda, with application-selected models and bounded call time/size. |
-| Admission and dispatch | `GenerationService` admits up to eight queued/running jobs and schedules a separate thread pool. | Bounded global SQS backlog/admission plus generation Lambda concurrency; persist a job before enqueueing and reconcile send failures. No per-user generation quota. |
-| Generation job state | `GenerationJobs` guards one start/finish per job in memory. | DynamoDB conditional state transitions and lease/timeout recovery for at-least-once SQS deliveries; expose only sanitized stages/results. |
-| Package repository | `LocalGeneratedPackages` writes an owner-scoped directory atomically. | Private S3 objects plus owner metadata in DynamoDB; stage artifacts under an unpublished key, then publish metadata conditionally by deterministic `g-{jobId}`. Never enumerate uncommitted artifacts. |
-| Validation | `PackageValidator` builds runner ZIPs and calls `LocalDockerExecutor`. | Dispatch the same `validate` archives to isolated Fargate runner tasks, await their results without running generated code in Lambda, and keep runner outputs private. Bound global validation execution capacity. |
-
-The local generation worker completes validation synchronously inside its own thread. AWS must persist its progress across asynchronous validation dispatch and completion (or use an explicitly bounded wait within the generation worker); a Lambda timeout must not leave a job permanently RUNNING. An already-sent provider call can finish after a key is deleted, but the next repair call must re-read that provider's key. Repeated delivery of a completed job must never call the provider again or republish a different package. Generated packages persist locally across server restarts, but in-memory generation jobs and keys do not.
+The authoring check, `make validate-problem PROBLEM=<id>`, runs locally using the same runner image. If automated problem creation is added later, reuse the package format and isolated validation jobs before making a new package available.

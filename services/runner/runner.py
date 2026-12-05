@@ -238,7 +238,7 @@ def process_archive(data: bytes) -> dict:
             "LANG": "C.UTF-8",
         }
         if mode == "validate":
-            # Compilation does not execute generated code. Keep it inside the runner.
+            # Check syntax without executing the submission.
             try:
                 for source in (workspace / "submission").rglob("*.py"):
                     compile(source.read_bytes(), str(source), "exec")

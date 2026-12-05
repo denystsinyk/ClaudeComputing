@@ -38,12 +38,6 @@ button.secondary { border-color: #41516c !important; background: #25334e !import
 .workspace { display: grid; grid-template-columns: minmax(280px, 31%) minmax(0, 1fr); min-height: calc(100vh - 75px); }
 .problem-panel { overflow: auto; padding: 24px; border-right: 1px solid #25304a; }
 .problem-panel select { display: block; width: 100%; margin-top: 7px; }
-.generation-panel { margin: 0 0 18px; padding-bottom: 16px; border-bottom: 1px solid #25304a; }
-.generation-panel p { font-size: .85rem; line-height: 1.45; }
-.generation-form { display: grid; gap: 8px; margin: 16px 0; }
-.generation-form input, .generation-form select, .generation-form textarea { width: 100%; }
-.generation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.generation-status { padding: 8px; background: #1a2740; border-radius: 6px; }
 .metadata { color: #92a6c5; font-size: .85rem; text-transform: capitalize; }
 h2 { font-size: 1.05rem; }
 h3 { font-size: .9rem; }

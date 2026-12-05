@@ -9,8 +9,6 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from backend.execution import JobLifecycle
-from backend.generation import CapacityError, GenerationService, KeyRepository
-from backend.generated_packages import LocalGeneratedPackages
 from backend.jobs import ActiveJobError, failed_result
 from backend.ports import DispatchError, Dispatcher, IdentityVerifier, WorkspaceRepository
 from backend.problem_packages import (
@@ -22,7 +20,6 @@ from backend.problem_packages import (
     load_problem,
 )
 from backend.workspaces import MAX_REVISION, WorkspaceConflict
-from services.generator.contracts import GenerationRequest, PROVIDERS
 
 
 MAX_REQUEST_BYTES = 256_000
@@ -68,9 +65,6 @@ class Api:
         lifecycle: JobLifecycle,
         dispatcher: Dispatcher,
         workspaces: WorkspaceRepository,
-        generation: GenerationService | None = None,
-        generated: LocalGeneratedPackages | None = None,
-        keys: KeyRepository | None = None,
     ) -> None:
         self.examples_root = examples_root
         self.auth = auth
@@ -79,9 +73,6 @@ class Api:
         self.submissions = lifecycle.submissions
         self.dispatcher = dispatcher
         self.workspaces = workspaces
-        self.generation = generation
-        self.generated = generated
-        self.keys = keys
 
     def handle(
         self, method: str, path: str, authorization: str | None = None, body: bytes = b""
@@ -102,51 +93,20 @@ class Api:
         if method == "GET" and path == "/problems":
             try:
                 packages = list_problems(self.examples_root)
-                if self.generated:
-                    packages += self.generated.list_for_user(user_id)
             except (OSError, PackageError) as exc:
                 raise ApiError(500, "invalid_problem_package") from exc
             return Response(200, {"problems": [package.catalog_entry() for package in packages]})
 
-        if path.startswith("/settings/keys/") and path.removeprefix("/settings/keys/") in PROVIDERS and self.keys:
-            provider = path.removeprefix("/settings/keys/")
-            if method == "GET":
-                return Response(200, {"connected": self.keys.get(user_id, provider) is not None})
-            if method == "PUT":
-                key = self._parse_json_body(body)
-                if (set(key) != {"key"} or not isinstance(key["key"], str)
-                    or not 1 <= len(key["key"]) <= 512 or key["key"] != key["key"].strip()
-                    or any(ord(char) < 33 or ord(char) > 126 for char in key["key"])):
-                    raise ApiError(400, f"invalid_{provider}_key")
-                self.keys.put(user_id, key["key"], provider)
-                return Response(200, {"connected": True})
-            if method == "DELETE":
-                self.keys.delete(user_id, provider)
-                return Response(200, {"connected": False})
-
-        if method == "POST" and path == "/problems/generate" and self.generation:
-            try:
-                request = GenerationRequest.parse(self._parse_json_body(body))
-            except ValueError as exc:
-                raise ApiError(400, "invalid_generation_options") from exc
-            if self.keys.get(user_id, request.provider) is None:
-                raise ApiError(400, f"{request.provider}_key_required")
-            try:
-                job_id = self.generation.submit(user_id, request)
-            except CapacityError as exc:
-                raise ApiError(503, "generation_capacity_reached") from exc
-            return Response(202, {"jobId": job_id, "status": "QUEUED"})
-
         parts = path.strip("/").split("/")
         if method == "GET" and len(parts) == 2 and parts[0] == "problems":
-            return Response(200, self._problem(user_id, parts[1]).public_detail())
+            return Response(200, self._problem(parts[1]).public_detail())
         if (
             method == "GET"
             and len(parts) == 3
             and parts[0] == "problems"
             and parts[2] == "submissions"
         ):
-            package = self._problem(user_id, parts[1])
+            package = self._problem(parts[1])
             try:
                 history = self.submissions.list_for_user(user_id, package.id)
             except Exception as exc:
@@ -158,7 +118,7 @@ class Api:
             and parts[0] == "problems"
             and parts[2] == "workspace"
         ):
-            package = self._problem(user_id, parts[1])
+            package = self._problem(parts[1])
             if method == "GET":
                 try:
                     workspace = self.workspaces.get(user_id, package.id)
@@ -187,7 +147,7 @@ class Api:
             and parts[2] in {"run", "submit"}
         ):
             mode = parts[2]
-            package = self._problem(user_id, parts[1])
+            package = self._problem(parts[1])
             files = self._parse_files(body, package)
             job_id = uuid.uuid4().hex
             submission_id = uuid.uuid4().hex if mode == "submit" else None
@@ -212,12 +172,6 @@ class Api:
                 response["submissionId"] = submission_id
             return Response(202, response)
         if method == "GET" and len(parts) == 2 and parts[0] == "jobs":
-            if self.generation:
-                generation_job = self.generation.jobs.get(parts[1])
-                if generation_job:
-                    if generation_job["userId"] != user_id:
-                        raise ApiError(404, "not_found")
-                    return Response(200, {k: v for k, v in generation_job.items() if k != "userId"})
             job = self.jobs.get(parts[1])
             if not job or job["userId"] != user_id:
                 raise ApiError(404, "not_found")
@@ -234,14 +188,10 @@ class Api:
             return Response(200, payload)
         raise ApiError(404, "not_found")
 
-    def _problem(self, user_id: str, problem_id: str) -> ProblemPackage:
+    def _problem(self, problem_id: str) -> ProblemPackage:
         if not PROBLEM_ID.fullmatch(problem_id):
             raise ApiError(404, "not_found")
         try:
-            if self.generated:
-                owned = self.generated.get(user_id, problem_id)
-                if owned:
-                    return owned
             if not (self.examples_root / problem_id).is_dir():
                 raise ApiError(404, "not_found")
             return load_problem(self.examples_root, problem_id)

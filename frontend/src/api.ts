@@ -49,24 +49,6 @@ export interface Job {
   result?: JobResult
 }
 
-export interface GenerationOptions {
-  provider: 'openai' | 'gemini' | 'groq' | 'nemotron' | 'openrouter'
-  topic: string
-  style: string
-  difficulty: 'easy' | 'medium' | 'hard'
-  duration: 15 | 30 | 60
-  notes: string
-}
-
-export interface GenerationJob {
-  jobId: string
-  mode: 'generate'
-  provider: GenerationOptions['provider']
-  status: Job['status']
-  stage: 'queued' | 'generating' | 'validating' | 'repairing' | 'ready' | 'failed'
-  result?: { problemId?: string; error?: { code: string } }
-}
-
 export interface Submission {
   submissionId: string
   jobId: string
@@ -112,10 +94,4 @@ export const api = {
   job: (token: string, id: string) => request<Job>(token, `/jobs/${encodeURIComponent(id)}`),
   submissions: (token: string, id: string) =>
     request<{ submissions: Submission[] }>(token, `/problems/${encodeURIComponent(id)}/submissions`),
-  keyStatus: (token: string, provider: GenerationOptions['provider'] = 'openai') => request<{ connected: boolean }>(token, `/settings/keys/${provider}`),
-  saveKey: (token: string, key: string, provider: GenerationOptions['provider'] = 'openai') => request<{ connected: boolean }>(token, `/settings/keys/${provider}`, 'PUT', { key }),
-  deleteKey: (token: string, provider: GenerationOptions['provider'] = 'openai') => request<{ connected: boolean }>(token, `/settings/keys/${provider}`, 'DELETE'),
-  generate: (token: string, options: GenerationOptions) =>
-    request<Pick<GenerationJob, 'jobId' | 'status'>>(token, '/problems/generate', 'POST', options),
-  generationJob: (token: string, id: string) => request<GenerationJob>(token, `/jobs/${encodeURIComponent(id)}`),
 }

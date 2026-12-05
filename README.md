@@ -9,7 +9,6 @@
 ├── frontend/              # React + TypeScript + Monaco
 ├── backend/               # Python API + authentication + data
 ├── services/              # Independent workers
-│   ├── generator/         # LLM providers + validation
 │   └── runner/            # Dockerized pytest execution
 ├── infra/                 # Terraform AWS resources
 ├── examples/              # Prebuilt interview problems
@@ -26,5 +25,5 @@ Run `make help` to see the available development commands.
 
 The [runner guide](services/runner/README.md) shows how to build and execute the
 task-store exercise locally in Docker using the same job format planned for AWS.
-The [local API guide](backend/README.md) describes generation with a saved OpenAI or Gemini key, private problems, workspace save/load, run, and submit.
+The [local API guide](backend/README.md) describes the problem catalog, workspace save/load, run, and submit. Add team-authored packages under `examples/<id>/` and check them with `make validate-problem PROBLEM=<id>`.
 The [frontend guide](frontend/README.md) describes the local React and Monaco UI.

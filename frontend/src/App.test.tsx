@@ -21,7 +21,6 @@ it('loads a workspace, edits a file, saves it, and runs the current snapshot', a
     calls.push({ path, method, body })
     const payloads: Record<string, object> = {
       'GET /problems': { problems: [{ id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }] },
-      'GET /settings/keys/openai': { connected: false },
       'GET /problems/task-store': { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python', instructions: '# Implement the store\n\nUse `task.py`.', files: { 'task.py': 'old' }, visibleTests: {} },
       'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
       'GET /problems/task-store/submissions': { submissions: [] },
@@ -61,7 +60,6 @@ it('uses a red result background when a visible test fails', async () => {
     const method = options.method ?? 'GET'
     const payloads: Record<string, object> = {
       'GET /problems': { problems: [{ id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }] },
-      'GET /settings/keys/openai': { connected: false },
       'GET /problems/task-store': { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python', instructions: 'Implement the store.', files: { 'task.py': 'old' }, visibleTests: {} },
       'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
       'GET /problems/task-store/submissions': { submissions: [] },
@@ -83,28 +81,20 @@ it('uses a red result background when a visible test fails', async () => {
   expect(screen.getByText('assertion failed')).toBeInTheDocument()
 })
 
-it('connects a key, queues a generation, and opens the private problem', async () => {
-  const calls: Array<{ path: string; body?: unknown }> = []
-  const summary = { id: 'g-123', title: 'Cache', difficulty: 'medium', estimatedMinutes: 30, language: 'python' }
+it('lets learners select a second catalog problem without provider settings', async () => {
+  const summary = { id: 'cache', title: 'Cache', difficulty: 'medium', estimatedMinutes: 30, language: 'python' }
   const base = { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }
   const fetchMock = vi.fn(async (input: string, options: RequestInit) => {
     const path = input.replace('/api', '')
     const method = options.method ?? 'GET'
-    const body = options.body ? JSON.parse(options.body as string) : undefined
-    calls.push({ path, body })
-    const catalog = calls.some((call) => call.path === '/jobs/job-gen') ? [base, summary] : [base]
     const payloads: Record<string, object> = {
-      'GET /problems': { problems: catalog },
-      'GET /settings/keys/openai': { connected: false },
-      'PUT /settings/keys/openai': { connected: true },
-      'POST /problems/generate': { jobId: 'job-gen', status: 'QUEUED' },
-      'GET /jobs/job-gen': { jobId: 'job-gen', mode: 'generate', status: 'COMPLETED', stage: 'ready', result: { problemId: 'g-123' } },
+      'GET /problems': { problems: [base, summary] },
       'GET /problems/task-store': { ...base, instructions: 'Starter', files: { 'task.py': 'old' }, visibleTests: {} },
       'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
       'GET /problems/task-store/submissions': { submissions: [] },
-      'GET /problems/g-123': { ...summary, instructions: 'Build a cache', files: { 'cache.py': 'pass' }, visibleTests: {} },
-      'GET /problems/g-123/workspace': { files: { 'cache.py': 'pass' }, revision: 0, updatedAt: null },
-      'GET /problems/g-123/submissions': { submissions: [] },
+      'GET /problems/cache': { ...summary, instructions: 'Build a cache', files: { 'cache.py': 'pass' }, visibleTests: {} },
+      'GET /problems/cache/workspace': { files: { 'cache.py': 'pass' }, revision: 0, updatedAt: null },
+      'GET /problems/cache/submissions': { submissions: [] },
     }
     return new Response(JSON.stringify(payloads[`${method} ${path}`]), { status: 200 })
   })
@@ -113,57 +103,17 @@ it('connects a key, queues a generation, and opens the private problem', async (
   fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
   await screen.findByRole('textbox', { name: 'Code' })
-  fireEvent.click(screen.getByText('Generate a problem'))
-  fireEvent.change(screen.getByLabelText(/OpenAI API key/), { target: { value: 'sk-example' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Connect key' }))
-  await screen.findByRole('button', { name: 'Replace key' })
-  expect(screen.getByLabelText(/OpenAI API key/)).toHaveValue('')
-  fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 'concurrency' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
-  await waitFor(() => expect(calls).toContainEqual({ path: '/problems/generate', body: {
-    provider: 'openai', topic: 'concurrency', style: 'random', difficulty: 'medium', duration: 30, notes: '',
-  } }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Start solving' }, { timeout: 2500 }))
+  expect(screen.queryByText('Generate a problem')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Problem'), { target: { value: 'cache' } })
   expect(await screen.findByText('Build a cache')).toBeInTheDocument()
-  expect(calls).toContainEqual({ path: '/settings/keys/openai', body: { key: 'sk-example' } })
-})
-
-it.each([
-  { provider: 'gemini', label: 'Gemini', key: 'gemini-test', error: 'gemini_rate_limited', message: 'Gemini free-tier limit reached' },
-  { provider: 'groq', label: 'Groq', key: 'groq-test', error: 'groq_rate_limited', message: 'Groq free-tier token or request limit reached' },
-  { provider: 'nemotron', label: 'Nemotron', key: 'nemotron-test', error: 'nemotron_rate_limited', message: 'Nemotron free-tier limit reached' },
-  { provider: 'openrouter', label: 'OpenRouter', key: 'openrouter-test', error: 'openrouter_rate_limited', message: 'OpenRouter free-tier limit reached' },
-])('connects a $label key separately and routes generation', async ({ provider, label, key, error, message }) => {
-  const calls: Array<{ method: string; path: string; body?: unknown }> = []
-  vi.stubGlobal('fetch', vi.fn(async (input: string, options: RequestInit) => {
-    const path = input.replace('/api', '')
-    const method = options.method ?? 'GET'
-    const body = options.body ? JSON.parse(options.body as string) : undefined
-    calls.push({ method, path, body })
-    const payloads: Record<string, object> = {
-      'GET /problems': { problems: [{ id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }] },
-      'GET /settings/keys/openai': { connected: false },
-      [`GET /settings/keys/${provider}`]: { connected: false },
-      [`PUT /settings/keys/${provider}`]: { connected: true },
-      'POST /problems/generate': { jobId: 'provider-job', status: 'QUEUED' },
-      'GET /jobs/provider-job': { jobId: 'provider-job', provider, mode: 'generate', status: 'FAILED', stage: 'failed', result: { error: { code: error } } },
-      'GET /problems/task-store': { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python', instructions: 'Starter', files: { 'task.py': 'old' }, visibleTests: {} },
-      'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
-      'GET /problems/task-store/submissions': { submissions: [] },
-    }
-    return new Response(JSON.stringify(payloads[`${method} ${path}`]), { status: 200 })
-  }))
-  render(<App />)
-  fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-  await screen.findByRole('textbox', { name: 'Code' })
-  fireEvent.click(screen.getByText('Generate a problem'))
-  fireEvent.change(screen.getByLabelText('Provider'), { target: { value: provider } })
-  fireEvent.change(screen.getByLabelText(`${label} API key · not connected`), { target: { value: key } })
-  fireEvent.click(screen.getByRole('button', { name: 'Connect key' }))
-  await screen.findByRole('button', { name: 'Replace key' })
-  fireEvent.click(screen.getByRole('button', { name: 'Generate' }))
-  await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.path === '/problems/generate' && (call.body as { provider: string }).provider === provider)).toBe(true))
-  expect(calls).toContainEqual({ method: 'PUT', path: `/settings/keys/${provider}`, body: { key } })
-  expect(await screen.findByText(new RegExp(message), {}, { timeout: 2500 })).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Code' })).toHaveValue('pass')
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/problems',
+    '/api/problems/task-store',
+    '/api/problems/task-store/workspace',
+    '/api/problems/task-store/submissions',
+    '/api/problems/cache',
+    '/api/problems/cache/workspace',
+    '/api/problems/cache/submissions',
+  ])
 })

@@ -10,13 +10,9 @@ from urllib.parse import urlsplit
 
 from backend.api import MAX_REQUEST_BYTES, Api, Response, TokenAuth
 from backend.execution import JobLifecycle, LocalDispatcher
-from backend.generation import GenerationJobs, GenerationService, MemoryKeys
-from backend.generated_packages import LocalGeneratedPackages
 from backend.jobs import JobStore, LocalDockerExecutor
 from backend.submissions import LocalSubmissionStore
 from backend.workspaces import LocalWorkspaceStore
-from services.generator.provider import GeminiProvider, GroqProvider, NemotronProvider, OpenAIProvider, OpenRouterProvider
-from services.generator.validation import PackageValidator
 
 
 def create_server(api: Api, port: int = 8080) -> ThreadingHTTPServer:
@@ -78,39 +74,22 @@ def main() -> None:
     )
     with ThreadPoolExecutor(max_workers=2) as scheduler:
         lifecycle = JobLifecycle(JobStore(), LocalSubmissionStore(database))
-        keys = MemoryKeys()
-        generated = LocalGeneratedPackages(database.parent / "generated")
-        # Separate pools: generation workers may wait on Docker validation; execution workers
-        # never depend on a generation worker. Both are replaceable with SQS/Fargate adapters.
-        with ThreadPoolExecutor(max_workers=2) as generation_workers:
-            gemini_model = os.environ.get("SUDOSOLVER_GEMINI_MODEL", "gemini-3.6-flash")
-            nemotron_model = os.environ.get("SUDOSOLVER_NEMOTRON_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
-            generation = GenerationService(
-                GenerationJobs(), keys, generated,
-                {"openai": OpenAIProvider(), "gemini": GeminiProvider(gemini_model),
-                 "groq": GroqProvider(), "nemotron": NemotronProvider(nemotron_model),
-                 "openrouter": OpenRouterProvider()},
-                PackageValidator(LocalDockerExecutor()), generation_workers,
-            )
-            api = Api(
-                examples,
-                TokenAuth({token: "local-dev"}),
-                lifecycle,
-                LocalDispatcher(LocalDockerExecutor(), scheduler, lifecycle),
-                LocalWorkspaceStore(workspace_database),
-                generation, generated, keys,
-            )
-            server = create_server(api, port)
-            print(f"Local API: http://127.0.0.1:{server.server_port}", flush=True)
-            print(f"Gemini model: {gemini_model}", flush=True)
-            print(f"Nemotron model: {nemotron_model}", flush=True)
-            print(f"Local bearer token: {token}", flush=True)
-            try:
-                server.serve_forever()
-            except KeyboardInterrupt:
-                pass
-            finally:
-                server.server_close()
+        api = Api(
+            examples,
+            TokenAuth({token: "local-dev"}),
+            lifecycle,
+            LocalDispatcher(LocalDockerExecutor(), scheduler, lifecycle),
+            LocalWorkspaceStore(workspace_database),
+        )
+        server = create_server(api, port)
+        print(f"Local API: http://127.0.0.1:{server.server_port}", flush=True)
+        print(f"Local bearer token: {token}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ class ProblemPackage:
     starter_files: dict[str, str]
     visible_tests: dict[str, bytes]
     hidden_tests: dict[str, bytes]
+    reference_files: dict[str, str]
 
     def catalog_entry(self) -> dict:
         return {
@@ -142,8 +143,12 @@ def load_problem(examples_root: Path, problem_id: str) -> ProblemPackage:
     references = manifest.get("reference_files")
     if not isinstance(references, dict) or not set(references).issubset(starter_paths):
         raise PackageError("invalid reference files")
-    for raw in references.values():
-        _read_text(_file_path(root, raw, "reference", ".py"), MAX_SOURCE_BYTES)
+    reference_files = {
+        starter_path.removeprefix("starter/"): _read_text(
+            _file_path(root, raw, "reference", ".py"), MAX_SOURCE_BYTES
+        )
+        for starter_path, raw in references.items()
+    }
 
     return ProblemPackage(
         id=problem_id,
@@ -154,6 +159,7 @@ def load_problem(examples_root: Path, problem_id: str) -> ProblemPackage:
         starter_files=starter_files,
         visible_tests=visible_tests,
         hidden_tests=hidden_tests,
+        reference_files=reference_files,
     )
 
 
