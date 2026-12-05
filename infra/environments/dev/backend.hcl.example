@@ -1,0 +1,7 @@
+# Copy to backend.hcl (Git-ignored) and replace with the bootstrapped AWS state bucket.
+# Target AWS account: Sean Milliken's AWS account (placeholder below until bootstrapped).
+bucket       = "sudosolver-tfstate-placeholder-acct"
+key          = "dev/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true

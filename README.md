@@ -27,3 +27,4 @@ The [runner guide](services/runner/README.md) shows how to build and execute the
 task-store exercise locally in Docker using the same job format planned for AWS.
 The [local API guide](backend/README.md) describes the problem catalog, workspace save/load, run, and submit. Add team-authored packages under `examples/<id>/` and check them with `make validate-problem PROBLEM=<id>`.
 The [frontend guide](frontend/README.md) describes the local React and Monaco UI.
+The [infrastructure guide](infra/README.md) documents Terraform state bootstrapping, AWS deployment, and credit-saving teardown.
