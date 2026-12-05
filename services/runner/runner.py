@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from io import BytesIO
@@ -26,8 +27,19 @@ MAX_UNCOMPRESSED_BYTES = 4_000_000
 MAX_FILES = 64
 MAX_MESSAGE_CHARS = 2_000
 MAX_TIMEOUT_SECONDS = 30
+UPLOAD_MAX_ATTEMPTS = 3
+UPLOAD_RETRY_DELAY_SECONDS = 0.25
 JOB_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 PYTHON_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def _log_event(event: str, **fields: object) -> None:
+    """Emit structured JSON logs to stderr without code contents, URLs, or secrets."""
+    payload = {"service": "sudosolver-runner", "event": event}
+    for key, value in fields.items():
+        if value is not None:
+            payload[key] = value
+    print(json.dumps(payload, separators=(",", ":")), file=sys.stderr, flush=True)
 
 
 class RunnerError(Exception):
@@ -65,14 +77,24 @@ def read_input(location: str) -> bytes:
 def write_result(location: str, result: dict) -> None:
     data = json.dumps(result, separators=(",", ":")).encode("utf-8")
     if _is_https(location):
-        request = urllib.request.Request(
-            location,
-            data=data,
-            headers={"Content-Type": "application/json"},
-            method="PUT",
-        )
-        with urllib.request.urlopen(request, timeout=15):
-            pass
+        for attempt in range(1, UPLOAD_MAX_ATTEMPTS + 1):
+            request = urllib.request.Request(
+                location,
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="PUT",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=15):
+                    return
+            except urllib.error.HTTPError as exc:
+                retryable = exc.code >= 500 or exc.code == 429
+                if not retryable or attempt == UPLOAD_MAX_ATTEMPTS:
+                    raise RunnerError("output_upload_failed") from None
+            except OSError:
+                if attempt == UPLOAD_MAX_ATTEMPTS:
+                    raise RunnerError("output_upload_failed") from None
+            time.sleep(UPLOAD_RETRY_DELAY_SECONDS * attempt)
     else:
         output = Path(location)
         temporary = output.with_name(output.name + ".tmp")
@@ -297,18 +319,39 @@ def process_archive(data: bytes) -> dict:
 def main() -> int:
     input_location = os.environ.pop("RUNNER_INPUT", None)
     output_location = os.environ.pop("RUNNER_OUTPUT", None)
+    os.environ.pop("SUDOSOLVER_JOB_ID", None)
     if not input_location or not output_location:
         print("RUNNER_INPUT and RUNNER_OUTPUT are required", file=sys.stderr)
         return 2
 
+    started = time.monotonic()
     try:
         result = process_archive(read_input(input_location))
     except RunnerError as exc:
         result = _failed_result(None, None, exc.code)
 
+    wall_ms = round((time.monotonic() - started) * 1000)
+    summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+    error = result.get("error") if isinstance(result.get("error"), dict) else {}
+    _log_event(
+        "runner_finished",
+        jobId=result.get("job_id"),
+        mode=result.get("mode"),
+        status=result.get("status"),
+        verdict=result.get("verdict"),
+        duration_ms=summary.get("duration_ms", wall_ms),
+        error_category=error.get("code"),
+    )
+
     try:
         write_result(output_location, result)
     except (OSError, RunnerError) as exc:
+        _log_event(
+            "runner_output_failed",
+            jobId=result.get("job_id"),
+            mode=result.get("mode"),
+            error_category=getattr(exc, "code", type(exc).__name__),
+        )
         print(f"Could not write result: {type(exc).__name__}", file=sys.stderr)
         return 1
     return 0
