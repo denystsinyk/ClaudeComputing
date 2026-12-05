@@ -106,7 +106,14 @@ def test_catalog_detail_and_run_job(app) -> None:
     assert api.handle("GET", "/health").status == 200
     assert api.handle("GET", "/problems").status == 401
     catalog = api.handle("GET", "/problems", "Bearer alice-token")
-    assert catalog.payload["problems"][0]["id"] == "task-store"
+    assert catalog.status == 200
+    entries = {problem["id"]: problem["difficulty"] for problem in catalog.payload["problems"]}
+    assert {
+        "task-store": "easy",
+        "support-inbox": "easy",
+        "job-claim-recovery": "medium",
+        "incremental-build-planner": "hard",
+    }.items() <= entries.items()
 
     detail = api.handle("GET", "/problems/task-store", "Bearer alice-token")
     assert set(detail.payload["files"]) == {"task.py", "task_store.py"}

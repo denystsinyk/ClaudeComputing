@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "incremental-build-planner",
+  "title": "Plan Incremental Builds",
+  "language": "python",
+  "difficulty": "hard",
+  "estimated_minutes": 60,
+  "instructions": "instructions.md",
+  "starter_files": [
+    "starter/build_graph.py",
+    "starter/build_order.py",
+    "starter/build_planner.py"
+  ],
+  "visible_tests": ["tests/visible_cases.py"],
+  "hidden_tests": ["tests/hidden_cases.py"],
+  "reference_files": {
+    "starter/build_planner.py": "reference/build_planner.py"
+  }
+}

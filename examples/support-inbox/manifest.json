@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "support-inbox",
+  "title": "Filter a Support Inbox by Tags",
+  "language": "python",
+  "difficulty": "easy",
+  "estimated_minutes": 25,
+  "instructions": "instructions.md",
+  "starter_files": [
+    "starter/ticket.py",
+    "starter/inbox.py",
+    "starter/ticket_query.py"
+  ],
+  "visible_tests": ["tests/visible_cases.py"],
+  "hidden_tests": ["tests/hidden_cases.py"],
+  "reference_files": {
+    "starter/inbox.py": "reference/inbox.py",
+    "starter/ticket_query.py": "reference/ticket_query.py"
+  }
+}

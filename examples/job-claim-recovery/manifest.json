@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "job-claim-recovery",
+  "title": "Recover Abandoned Job Claims",
+  "language": "python",
+  "difficulty": "medium",
+  "estimated_minutes": 45,
+  "instructions": "instructions.md",
+  "starter_files": [
+    "starter/job.py",
+    "starter/pending_jobs.py",
+    "starter/job_queue.py"
+  ],
+  "visible_tests": ["tests/visible_cases.py"],
+  "hidden_tests": ["tests/hidden_cases.py"],
+  "reference_files": {
+    "starter/job_queue.py": "reference/job_queue.py"
+  }
+}
