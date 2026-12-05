@@ -58,3 +58,20 @@ terraform fmt -check -recursive infra
 terraform -chdir=infra/environments/dev init -backend=false
 terraform -chdir=infra/environments/dev validate
 ```
+
+## GitHub Actions CI/CD Variables (OIDC)
+
+Configure these GitHub **Repository Variables** (Settings → Secrets and variables → Actions → Variables) after bootstrapping and applying `infra/environments/dev` in Sean's AWS account (no long-lived AWS keys are stored in Secrets):
+
+| Variable | Description | Source |
+| --- | --- | --- |
+| `AWS_REGION` | AWS deployment region (default `us-east-1`) | `us-east-1` |
+| `TF_STATE_BUCKET` | Private Terraform state S3 bucket | Printed by `bootstrap_state.sh` |
+| `AWS_ECR_ROLE_ARN` | OIDC role for push-to-main ECR image pushes | `terraform output -raw github_ecr_role_arn` |
+| `AWS_DEPLOY_ROLE_ARN` | OIDC role for manual `Deploy Dev Stack` workflow | `terraform output -raw github_deploy_role_arn` |
+| `ECR_REPOSITORY` | ECR repository name (`sudosolver-dev-runner`) | `sudosolver-dev-runner` |
+
+Workflows:
+- **PR Checks** (`.github/workflows/pr-checks.yml`): Runs frontend tests/build, Python `ruff`/`pytest`, Docker runner smoke check, and `terraform fmt`/`validate`.
+- **Build Artifacts & Push Runner** (`.github/workflows/cd-artifacts.yml`): On push to `main`, builds `frontend/dist` artifact and builds/pushes the `linux/amd64` runner image to ECR (skips ECR push safely until `AWS_ECR_ROLE_ARN` and `ECR_REPOSITORY` are set).
+- **Deploy Dev Stack (Manual OIDC)** (`.github/workflows/deploy-dev.yml`): `workflow_dispatch` supporting `plan` or `apply`, Lambda zip packaging, and S3/CloudFront frontend deployment.
