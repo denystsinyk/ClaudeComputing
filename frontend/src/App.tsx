@@ -266,10 +266,14 @@ export default function App() {
                   <div data-testid="job-result">
                     <p><strong>{job.mode === 'run' ? 'Run' : 'Submit'}</strong> · <span className={job.status === 'FAILED' ? 'status-fail' : ''}>{job.status}</span>{job.result?.verdict && <> · <span className={job.result.verdict === 'PASS' ? 'status-pass' : 'status-fail'}>{job.result.verdict}</span></>}</p>
                     {countSummary(job) && <p>{countSummary(job)}</p>}
+                    {job.mode === 'run' && job.result?.summary?.duration_ms !== undefined && (
+                      <p>Execution time: {job.result.summary.duration_ms} ms</p>
+                    )}
                     {job.result?.error && <p className="error">{job.result.error.code}</p>}
                     {job.mode === 'run' && job.result?.tests?.map((test, index) => (
                       <div className="test-result" key={`${test.name}-${index}`}>
-                        <strong className={test.status === 'PASSED' ? 'status-pass' : test.status === 'FAILED' || test.status === 'ERROR' ? 'status-fail' : ''}>{test.status}</strong> {test.name}
+                         <strong className={test.status === 'PASSED' ? 'status-pass' : test.status === 'FAILED' || test.status === 'ERROR' ? 'status-fail' : ''}>{test.status}</strong> {test.name}
+                         {test.duration_ms !== undefined && <> · {test.duration_ms} ms</>}
                          {test.message && <pre>{test.message}</pre>}
                       </div>
                     ))}
