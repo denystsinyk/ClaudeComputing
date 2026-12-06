@@ -23,12 +23,19 @@ The local API creates this ZIP today. An AWS adapter can store it at `jobs/<jobI
 ```text
 job.json                 {"schema_version":1,"job_id":"...","mode":"run|submit|validate","timeout_seconds":10}
 submission/*.py          The user's editable files, preserving subdirectories
-tests/*.py               Visible tests for run, hidden tests for submit, both for private validation
+tests/*.py               Visible and optional user tests for run, hidden tests for submit, both provided sets for validation
 ```
 
 Only `.py` files under `submission/` and `tests/` are accepted. `job.json` is required. The runner rejects traversal paths, symlinks, duplicate paths, oversized archives, and invalid metadata. The package loader checks package paths and source limits before job creation. The job ZIP is private and must never be sent to the browser when it contains hidden tests.
 
-The backend must choose `mode` and the test files; neither is a client-controlled setting. A `run` ZIP contains only visible tests, while a `submit` ZIP contains only hidden tests. `validate` is used by `make validate-problem PROBLEM=<id>`: it runs two separate ZIPs, one with starter files and one with reference replacements, each with visible and hidden tests. The runner compiles submission source without executing it, collects tests, then runs them. Syntax, collection, timeout, and execution failures are distinct safe error codes.
+The backend chooses `mode` and the provided tests. A `run` ZIP contains visible
+tests and may include a user-written module at a backend-assigned path. A
+`submit` ZIP contains only hidden tests. `validate` is used by
+`make validate-problem PROBLEM=<id>`: it runs two separate ZIPs, one with starter
+files and one with reference replacements, each with visible and hidden tests.
+The runner compiles submission source without executing it, collects tests,
+then runs them. Syntax, collection, timeout, and execution failures are distinct
+safe error codes.
 
 ## Result JSON v1
 

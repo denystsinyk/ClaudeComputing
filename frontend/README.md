@@ -20,6 +20,10 @@ Open the URL printed by Vite and paste the local bearer token printed by `make a
 
 Choose an exercise from **Problem**. Use **Refresh problems** to pick up newly added catalog entries.
 
+Use the **My tests** tab to write a pytest draft for the selected problem.
+**Run Tests** runs it alongside the provided tests. Drafts stay in the page
+until reload and are excluded from **Submit**.
+
 Run `npm run build` and `npm test` for frontend checks. The UI uses visible problem data only; submit results show verdicts and counts without hidden-test details.
 
 Enable **Vim mode** above the editor for Vim keybindings, powered by `monaco-vim`.

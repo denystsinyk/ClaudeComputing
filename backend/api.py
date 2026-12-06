@@ -148,10 +148,10 @@ class Api:
         ):
             mode = parts[2]
             package = self._problem(parts[1])
-            files = self._parse_files(body, package)
+            files, user_tests = self._parse_execution(body, package, mode)
             job_id = uuid.uuid4().hex
             submission_id = uuid.uuid4().hex if mode == "submit" else None
-            archive = self._make_job_zip(job_id, files, package, mode)
+            archive = self._make_job_zip(job_id, files, package, mode, user_tests)
             try:
                 self.jobs.create(job_id, user_id, package.id, mode, submission_id)
             except ActiveJobError as exc:
@@ -211,26 +211,37 @@ class Api:
         return request
 
     @staticmethod
-    def _validate_files(files: object, package: ProblemPackage) -> dict[str, str]:
+    def _valid_source(contents: object) -> bool:
+        if not isinstance(contents, str) or "\0" in contents:
+            return False
+        try:
+            return len(contents.encode("utf-8")) <= MAX_SOURCE_BYTES
+        except UnicodeError:
+            return False
+
+    @classmethod
+    def _validate_files(cls, files: object, package: ProblemPackage) -> dict[str, str]:
         if not isinstance(files, dict) or set(files) != set(package.starter_files):
             raise ApiError(400, "invalid_files")
-        for contents in files.values():
-            if not isinstance(contents, str) or "\0" in contents:
-                raise ApiError(400, "invalid_files")
-            try:
-                size = len(contents.encode("utf-8"))
-            except UnicodeError as exc:
-                raise ApiError(400, "invalid_files") from exc
-            if size > MAX_SOURCE_BYTES:
-                raise ApiError(400, "invalid_files")
+        if not all(cls._valid_source(contents) for contents in files.values()):
+            raise ApiError(400, "invalid_files")
         return files
 
     @classmethod
-    def _parse_files(cls, body: bytes, package: ProblemPackage) -> dict[str, str]:
+    def _parse_execution(
+        cls, body: bytes, package: ProblemPackage, mode: str
+    ) -> tuple[dict[str, str], str | None]:
         request = cls._parse_json_body(body)
-        if set(request) != {"files"}:
+        allowed_keys = {"files", "userTests"} if mode == "run" else {"files"}
+        if "files" not in request or request.keys() - allowed_keys:
             raise ApiError(400, "invalid_files")
-        return cls._validate_files(request["files"], package)
+        files = cls._validate_files(request["files"], package)
+        if "userTests" not in request:
+            return files, None
+        user_tests = request["userTests"]
+        if not cls._valid_source(user_tests):
+            raise ApiError(400, "invalid_user_tests")
+        return files, user_tests if user_tests.strip() else None
 
     @classmethod
     def _parse_workspace(cls, body: bytes, package: ProblemPackage) -> tuple[dict[str, str], int]:
@@ -244,7 +255,11 @@ class Api:
 
     @staticmethod
     def _make_job_zip(
-        job_id: str, files: dict[str, str], package: ProblemPackage, mode: str
+        job_id: str,
+        files: dict[str, str],
+        package: ProblemPackage,
+        mode: str,
+        user_tests: str | None,
     ) -> bytes:
         metadata = {"schema_version": 1, "job_id": job_id, "mode": mode, "timeout_seconds": 10}
         buffer = io.BytesIO()
@@ -255,4 +270,11 @@ class Api:
             tests = package.visible_tests if mode == "run" else package.hidden_tests
             for path, contents in sorted(tests.items()):
                 archive.writestr(path, contents)
+            if mode == "run" and user_tests is not None:
+                # Keep the pytest module distinct from problem files and provided tests.
+                filenames = {path.rsplit("/", 1)[-1] for path in (*files, *tests)}
+                name = "sudosolver_user_tests.py"
+                while name in filenames:
+                    name = "_" + name
+                archive.writestr(f"tests/{name}", user_tests)
         return buffer.getvalue()

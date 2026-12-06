@@ -12,7 +12,7 @@ The local API supports the team-authored problem catalog, workspace, run, and su
 | Dispatcher | `LocalDispatcher` schedules a Docker run in a local thread. | Store the job ZIP in private S3 and send its job ID to SQS. |
 | Completion rules | `JobLifecycle` checks state transitions and strips hidden-test details. | Invoke the same rules from the dispatcher/finalizer, with durable conditional updates. |
 
-The API chooses `run` or `submit` and selects only the corresponding test files before dispatch. A `submit` result is reduced to verdict, counts, duration, and a safe error code before either job polling or history can expose it. The runner image already accepts local paths or job-specific presigned HTTPS URLs through `RUNNER_INPUT` and `RUNNER_OUTPUT`.
+The API chooses `run` or `submit` and selects the corresponding provided test files before dispatch. A `run` can also include a user-written test module. A `submit` result is reduced to verdict, counts, duration, and a safe error code before either job polling or history can expose it. The runner image already accepts local paths or job-specific presigned HTTPS URLs through `RUNNER_INPUT` and `RUNNER_OUTPUT`.
 
 The workspace contract uses an expected numeric revision. `GET` returns revision `0` and starter files when no saved workspace exists. `PUT` replaces the full editable file set only when the stored revision matches, then increments it. An AWS adapter should keep that compare-and-swap behavior so out-of-order autosave requests return `409` instead of losing newer edits.
 

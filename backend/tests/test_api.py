@@ -145,6 +145,51 @@ def test_catalog_detail_and_run_job(app) -> None:
     assert metadata["job_id"] == job_id
 
 
+def test_run_adds_user_tests_alongside_visible_tests(app) -> None:
+    api, scheduler, executor = app
+    source = "def test_example():\n    assert True\n"
+    accepted = api.handle(
+        "POST",
+        "/problems/task-store/run",
+        "Bearer alice-token",
+        json.dumps({"files": starter_files(api), "userTests": source}).encode(),
+    )
+    assert accepted.status == 202
+    scheduler.run_next()
+    with ZipFile(io.BytesIO(executor.calls[0][1])) as archive:
+        assert {name for name in archive.namelist() if name.startswith("tests/")} == {
+            "tests/visible_cases.py",
+            "tests/sudosolver_user_tests.py",
+        }
+        assert archive.read("tests/sudosolver_user_tests.py").decode() == source
+
+
+@pytest.mark.parametrize("user_tests", [None, {}, "\0", "\ud800", "é" * (MAX_SOURCE_BYTES // 2 + 1)])
+def test_run_rejects_invalid_user_tests(app, user_tests) -> None:
+    api, scheduler, _ = app
+    response = api.handle(
+        "POST",
+        "/problems/task-store/run",
+        "Bearer alice-token",
+        json.dumps({"files": starter_files(api), "userTests": user_tests}).encode(),
+    )
+    assert response.status == 400
+    assert response.payload["error"]["code"] == "invalid_user_tests"
+    assert not scheduler.tasks
+
+
+def test_submit_rejects_user_tests(app) -> None:
+    api, scheduler, _ = app
+    response = api.handle(
+        "POST",
+        "/problems/task-store/submit",
+        "Bearer alice-token",
+        json.dumps({"files": starter_files(api), "userTests": "def test_example(): pass"}).encode(),
+    )
+    assert response.status == 400
+    assert not scheduler.tasks
+
+
 @pytest.mark.parametrize(
     ("method", "path"),
     [
