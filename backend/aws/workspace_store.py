@@ -14,6 +14,7 @@ from backend.workspaces import MAX_REVISION, Workspace, WorkspaceConflict
 
 MAX_SNAPSHOT_BYTES = 1_000_000
 MAX_SNAPSHOT_FILES = 64
+MISSING_OBJECT_CODES = {"NoSuchKey", "404", "AccessDenied", "403"}
 
 
 class WorkspaceStoreError(Exception):
@@ -56,7 +57,8 @@ class S3WorkspaceRepository:
             except ClientError as exc:
                 code = exc.response.get("Error", {}).get("Code")
                 # A concurrent save may have replaced and deleted this snapshot; re-read once.
-                if code in {"NoSuchKey", "404"} and attempt == 0:
+                # Without s3:ListBucket, S3 reports a missing key as AccessDenied/403.
+                if code in MISSING_OBJECT_CODES and attempt == 0:
                     continue
                 raise
             return Workspace(files, pointer["revision"], pointer["updatedAt"])
@@ -104,6 +106,15 @@ class S3WorkspaceRepository:
                 ReturnValues="UPDATED_OLD",
             )
         except ClientError as exc:
+            # botocore retries throttled, 5xx, and lost-response calls on its own. If an earlier
+            # attempt was applied, the retry fails the revision condition even though our
+            # snapshot is now live, so check the pointer before deleting or reporting a conflict.
+            try:
+                committed = self._committed(user_id, problem_id, snapshot_key)
+            except ClientError:
+                raise exc from None
+            if committed is not None:
+                return Workspace(files.copy(), committed["revision"], committed["updatedAt"])
             self._delete_quietly(snapshot_key)
             if _is_conditional_failure(exc):
                 raise WorkspaceConflict from exc
@@ -113,6 +124,15 @@ class S3WorkspaceRepository:
         if previous_key and previous_key != snapshot_key:
             self._delete_quietly(previous_key)
         return Workspace(files.copy(), new_revision, updated_at)
+
+    def _committed(
+        self, user_id: str, problem_id: str, snapshot_key: str
+    ) -> dict[str, Any] | None:
+        """Return the pointer if it already references snapshot_key, else None."""
+        pointer = self._pointer(user_id, problem_id)
+        if pointer is not None and pointer.get("snapshotKey") == snapshot_key:
+            return pointer
+        return None
 
     @staticmethod
     def _build_snapshot(files: dict[str, str]) -> bytes:

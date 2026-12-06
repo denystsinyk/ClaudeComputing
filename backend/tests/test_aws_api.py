@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from backend.aws.api import ApiAdapters, ApiConfig, AuthorizerClaimsIdentity, LambdaApi
@@ -340,3 +341,74 @@ def test_s3_workspace_cleans_up_orphans_and_previous_snapshots(aws: dict[str, An
 
     item = aws["table"].get_item(Key={"PK": "USER#alice", "SK": "WORKSPACE#task-store"})["Item"]
     assert item["itemType"] == "WORKSPACE" and item["snapshotKey"] == second_keys[0]
+
+
+class AppliedThenRetriedTable:
+    """Simulates botocore retrying an update_item whose first attempt was applied."""
+
+    def __init__(self, table: Any) -> None:
+        self._table = table
+        self.fail_next_update = True
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._table, name)
+
+    def update_item(self, **kwargs: Any) -> Any:
+        response = self._table.update_item(**kwargs)
+        if self.fail_next_update:
+            self.fail_next_update = False
+            raise ClientError(
+                {"Error": {"Code": "ConditionalCheckFailedException", "Message": "retry"}},
+                "UpdateItem",
+            )
+        return response
+
+
+class AccessDeniedOnceS3:
+    """Simulates S3 answering a missing key with 403 when the caller lacks s3:ListBucket."""
+
+    def __init__(self, s3: Any, failures: int = 1) -> None:
+        self._s3 = s3
+        self.failures = failures
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._s3, name)
+
+    def get_object(self, **kwargs: Any) -> Any:
+        if self.failures:
+            self.failures -= 1
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "denied"}}, "GetObject")
+        return self._s3.get_object(**kwargs)
+
+
+def test_save_applied_before_retry_is_success_and_keeps_snapshot(aws: dict[str, Any]) -> None:
+    table = AppliedThenRetriedTable(aws["table"])
+    store = S3WorkspaceRepository(table, aws["s3"], BUCKET_NAME)
+    prefix = "workspaces/alice/task-store/"
+
+    saved = store.save("alice", "task-store", {"task.py": "v1"}, 0)
+    assert saved.revision == 1
+    keys = snapshot_keys(aws, prefix)
+    assert len(keys) == 1
+    loaded = store.get("alice", "task-store")
+    assert (loaded.files, loaded.revision) == ({"task.py": "v1"}, 1)
+
+    # A genuinely stale save still conflicts and leaves no orphan behind.
+    with pytest.raises(WorkspaceConflict):
+        store.save("alice", "task-store", {"task.py": "stale"}, 0)
+    assert snapshot_keys(aws, prefix) == keys
+
+
+def test_get_rereads_pointer_when_s3_reports_missing_snapshot_as_403(
+    aws: dict[str, Any],
+) -> None:
+    S3WorkspaceRepository(aws["table"], aws["s3"], BUCKET_NAME).save(
+        "alice", "task-store", {"task.py": "v1"}, 0
+    )
+    flaky = AccessDeniedOnceS3(aws["s3"])
+    loaded = S3WorkspaceRepository(aws["table"], flaky, BUCKET_NAME).get("alice", "task-store")
+    assert loaded.files == {"task.py": "v1"}
+
+    always_denied = AccessDeniedOnceS3(aws["s3"], failures=2)
+    with pytest.raises(ClientError):
+        S3WorkspaceRepository(aws["table"], always_denied, BUCKET_NAME).get("alice", "task-store")
