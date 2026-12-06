@@ -1,0 +1,59 @@
+variable "project_name" {
+  type    = string
+  default = "sudosolver"
+}
+
+variable "environment" {
+  type    = string
+  default = "dev"
+}
+
+variable "aws_region" {
+  type    = string
+  default = "us-east-1"
+}
+
+variable "github_repo" {
+  type    = string
+  default = "denystsinyk/ClaudeComputing"
+}
+
+variable "create_oidc_provider" {
+  type    = bool
+  default = true
+}
+
+variable "enable_vpc_endpoints" {
+  type    = bool
+  default = true
+}
+
+variable "single_az_endpoints" {
+  type    = bool
+  default = true
+}
+
+variable "runner_image_tag" {
+  type    = string
+  default = "latest"
+}
+
+variable "max_active_executions" {
+  type    = number
+  default = 4
+}
+
+variable "force_destroy_buckets" {
+  type    = bool
+  default = true
+}
+
+variable "execution_lambda_zip_path" {
+  type    = string
+  default = null
+}
+
+variable "api_lambda_zip_path" {
+  type    = string
+  default = null
+}

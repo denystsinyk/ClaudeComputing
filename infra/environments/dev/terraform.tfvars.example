@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (Git-ignored) when customizing local deployments.
+aws_region            = "us-east-1"
+github_repo           = "denystsinyk/ClaudeComputing"
+create_oidc_provider  = true
+enable_vpc_endpoints  = true
+single_az_endpoints   = true
+runner_image_tag      = "latest"
+max_active_executions = 4
