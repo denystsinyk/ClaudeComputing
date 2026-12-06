@@ -179,15 +179,24 @@ class DynamoJobRepository:
 
     def list_stale_running(self, cutoff_iso: str, limit: int = 25) -> list[dict[str, Any]]:
         """Find RUNNING jobs whose startedAt precedes cutoff_iso for stuck-job cleanup."""
-        response = self._table.scan(
-            FilterExpression=(
+        # Scan's Limit caps items *evaluated* before filtering, so page until enough
+        # matches are found or the table is exhausted.
+        scan_kwargs: dict[str, Any] = {
+            "FilterExpression": (
                 Attr("itemType").eq("JOB")
                 & Attr("status").eq("RUNNING")
                 & Attr("startedAt").lt(cutoff_iso)
             ),
-            Limit=limit,
-        )
-        return [self._to_job_dict(item) for item in response.get("Items", [])]
+        }
+        stale: list[dict[str, Any]] = []
+        while len(stale) < limit:
+            response = self._table.scan(**scan_kwargs)
+            stale.extend(self._to_job_dict(item) for item in response.get("Items", []))
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_key
+        return stale[:limit]
 
 
 class DynamoSubmissionRepository:

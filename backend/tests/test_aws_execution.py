@@ -396,3 +396,39 @@ def test_one_active_job_per_user_enforced(aws_env: dict[str, Any]) -> None:
     jobs.create("job-u1-a", "alice", "task-store", "run", None)
     with pytest.raises(ActiveJobError):
         jobs.create("job-u1-b", "alice", "task-store", "run", None)
+
+
+def test_stale_cleanup_finds_jobs_beyond_first_scan_page(aws_env: dict[str, Any]) -> None:
+    jobs: DynamoJobRepository = aws_env["jobs"]
+    dispatcher: DispatcherService = aws_env["dispatcher"]
+    finalizer: FinalizerService = aws_env["finalizer"]
+    capacity: ExecutionCapacityGuard = aws_env["capacity"]
+    table = aws_env["table"]
+
+    # Unrelated items that a single Limit-bounded scan page could exhaust.
+    with table.batch_writer() as batch:
+        for index in range(60):
+            batch.put_item(
+                Item={"PK": f"USER#filler-{index}", "SK": "PROFILE", "itemType": "USER"}
+            )
+
+    jobs.create("job-deep-stale", "u9", "task-store", "run", None)
+    dispatcher.handle_sqs_event(
+        {"Records": [{"messageId": "m9", "body": json.dumps({"jobId": "job-deep-stale"})}]}
+    )
+    assert capacity.active_count() == 1
+    old_ts = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(
+        timespec="milliseconds"
+    )
+    table.update_item(
+        Key={"PK": "JOB#job-deep-stale", "SK": "META"},
+        UpdateExpression="SET startedAt = :old",
+        ExpressionAttributeValues={":old": old_ts},
+    )
+
+    assert [job["jobId"] for job in jobs.list_stale_running(old_ts + "Z", limit=1)] == [
+        "job-deep-stale"
+    ]
+    assert finalizer.cleanup_stale_jobs() == 1
+    assert capacity.active_count() == 0
+    assert jobs.get("job-deep-stale")["status"] == "FAILED"
