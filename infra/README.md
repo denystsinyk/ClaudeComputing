@@ -8,7 +8,7 @@ Terraform declarations for the `dev` AWS environment (`RFC.md` Target Architectu
 - `modules/data`: `SudoSolver` DynamoDB table (`PK`, `SK`, `GSI1`) and private S3 artifacts bucket with lifecycle expiration on `jobs/*`.
 - `modules/queues`: `execution` SQS queue with a dead-letter queue.
 - `modules/execution`: ECR repository, CloudWatch Log Groups, ECS Cluster, Fargate runner task definition (no task IAM role, read-only rootfs, dropped capabilities), Dispatcher Lambda, Finalizer Lambda, and EventBridge rules.
-- `modules/api_auth`: Invite-only Cognito User Pool (`allow_admin_create_user_only = true`), API Gateway HTTP API with Cognito JWT authorizer, and the API Lambda (using a placeholder zip until the AWS API handler is plugged in).
+- `modules/api_auth`: Invite-only Cognito User Pool (`allow_admin_create_user_only = true`), API Gateway HTTP API with Cognito JWT authorizer, and the API Lambda (`backend.aws.api.lambda_handler`). It uses the zip from `./infra/scripts/package_lambdas.sh` (backend plus the `examples/` catalog) when present, otherwise a placeholder that only answers `/health`.
 - `modules/frontend`: Private S3 static site bucket + CloudFront distribution with Origin Access Control (OAC).
 - `modules/oidc_github`: GitHub Actions OIDC provider and scoped `ecr-push` / `deploy` IAM roles (no long-lived AWS keys in GitHub secrets).
 - `environments/dev`: Root module wiring all components together.

@@ -46,3 +46,18 @@ Workspace responses have `files`, `revision`, and `updatedAt`. Before the first 
 `PUT` returns the new revision and timestamp. Send the full editable file set; unknown, missing, or oversized files return `400`. A stale revision returns `409 workspace_conflict`; fetch the current workspace before retrying so an older autosave cannot overwrite newer edits. Run and submit still take explicit file snapshots from their request bodies, so saving a workspace never changes a queued job or past submission.
 
 The local API checks bearer tokens and scopes workspaces, jobs, and submissions to the verified identity. `JobLifecycle` guards `QUEUED → RUNNING → COMPLETED/FAILED` transitions, ignores duplicate dispatch and completion, and filters submit results before storage. The adapter boundaries for a later AWS implementation are in [`ports.py`](ports.py), with a focused [handoff note](../docs/local-to-aws.md). The job ZIP and result formats are in the [runner contract](../services/runner/README.md).
+
+## AWS adapters
+
+`backend/aws/api.py` is the API Gateway HTTP API Lambda entrypoint (`backend.aws.api.lambda_handler`). It runs the same `Api` routes and responses as the local server, with these adapters:
+
+| Port | AWS adapter |
+| --- | --- |
+| `IdentityVerifier` | `AuthorizerClaimsIdentity`: user ID is `sub` from the Cognito JWT authorizer claims. The Lambda re-checks `iss`, `token_use`, and client ID, and fails closed. |
+| `JobRepository` / `SubmissionRepository` | `DynamoJobRepository` / `DynamoSubmissionRepository` (`execution_store.py`) |
+| `Dispatcher` | `SqsDispatcher` (`dispatcher.py`) |
+| `WorkspaceRepository` | `S3WorkspaceRepository` (`workspace_store.py`) |
+
+Environment: `SUDOSOLVER_TABLE_NAME`, `SUDOSOLVER_ARTIFACTS_BUCKET`, `EXECUTION_QUEUE_URL`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, and `AWS_REGION` (set by Lambda). Terraform in `infra/modules/api_auth` provides all of them. The catalog is the `examples/` directory bundled by `infra/scripts/package_lambdas.sh`.
+
+The tests in `backend/tests/test_aws_api.py` use moto, so they need no AWS credentials. The workspace compare-and-swap contract runs against both the SQLite and the AWS repository.
