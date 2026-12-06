@@ -27,4 +27,6 @@ This includes `hjkl` motions, word motions, operators such as `dw` and `dd`,
 visual mode (`v`), undo (`u`), and search (`/`). Press `i` to insert and `Esc`
 to return to normal mode. The status bar shows the current mode and command input.
 The toggle applies across file tabs and resets to off when the page reloads.
-Use the workspace **Save** button to persist edits to the API.
+Workspace edits autosave to the API after a short pause. Use **Save** to save
+immediately or retry a failed save. If another session saved a newer revision,
+**Reload workspace** discards local edits and loads the server copy.

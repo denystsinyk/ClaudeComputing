@@ -1,7 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import CodeEditor from './CodeEditor'
 import ReactMarkdown from 'react-markdown'
 import { api, ApiError, type Files, type Job, type Problem, type ProblemSummary, type Submission } from './api'
+
+const AUTOSAVE_DELAY_MS = 750
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError && error.code === 'workspace_conflict') {
@@ -42,9 +44,13 @@ export default function App() {
   const [job, setJob] = useState<Job | null>(null)
   const [pollingJobId, setPollingJobId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const saveInFlight = useRef(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  const problemId = problem?.id
   const dirty = Object.keys(files).some((name) => files[name] !== savedFiles[name])
 
   async function loadProblem(currentToken: string, id: string) {
@@ -61,6 +67,7 @@ export default function App() {
       setFiles({ ...workspace.files })
       setSavedFiles({ ...workspace.files })
       setRevision(workspace.revision)
+      setSaveError('')
       setActiveFile(Object.keys(workspace.files)[0] ?? '')
       setSubmissions(history.submissions)
       setJob(null)
@@ -101,22 +108,38 @@ export default function App() {
     }
   }
 
-  async function save() {
-    if (!problem) return
-    setBusy(true)
-    setError('')
-    setNotice('')
+  const save = useCallback(async () => {
+    if (!problemId || !dirty || busy || saveInFlight.current) return
+    saveInFlight.current = true
+    setSaving(true)
+    setSaveError('')
     try {
-      const saved = await api.save(token, problem.id, files, revision)
+      const saved = await api.save(token, problemId, files, revision)
       setSavedFiles({ ...saved.files })
       setRevision(saved.revision)
-      setNotice(`Saved revision ${saved.revision}.`)
     } catch (cause) {
-      setError(errorMessage(cause))
+      setSaveError(errorMessage(cause))
     } finally {
-      setBusy(false)
+      saveInFlight.current = false
+      setSaving(false)
     }
-  }
+  }, [busy, dirty, files, problemId, revision, token])
+
+  useEffect(() => {
+    if (!dirty || busy || saving || saveError) return
+    const timer = window.setTimeout(save, AUTOSAVE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [busy, dirty, save, saveError, saving])
+
+  useEffect(() => {
+    if (!dirty && !saving) return
+    function warnBeforeLeaving(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warnBeforeLeaving)
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving)
+  }, [dirty, saving])
 
   async function reloadWorkspace() {
     if (!problem) return
@@ -128,6 +151,7 @@ export default function App() {
       setFiles({ ...workspace.files })
       setSavedFiles({ ...workspace.files })
       setRevision(workspace.revision)
+      setSaveError('')
       setNotice(`Loaded revision ${workspace.revision}.`)
     } catch (cause) {
       setError(errorMessage(cause))
@@ -214,7 +238,7 @@ export default function App() {
           <aside className="problem-panel">
             <button type="button" className="text-button" onClick={refreshCatalog}>Refresh problems</button>
             <label htmlFor="problem-select">Problem</label>
-            <select id="problem-select" value={problem?.id ?? ''} disabled={busy || !!pollingJobId} onChange={(event) => loadProblem(token, event.target.value)}>
+            <select id="problem-select" value={problem?.id ?? ''} disabled={busy || !!pollingJobId || dirty || saving} onChange={(event) => loadProblem(token, event.target.value)}>
               {problems.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
             {problem ? (
@@ -249,14 +273,15 @@ export default function App() {
                   onChange={(value) => setFiles((current) => ({ ...current, [activeFile]: value }))}
                 />
                 <div className="toolbar">
-                  <span className="save-state" data-testid="save-state">{dirty ? 'Unsaved changes' : `Saved · revision ${revision}`}</span>
-                  <button type="button" className="secondary" onClick={reloadWorkspace} disabled={busy}>Reload workspace</button>
-                  <button type="button" className="secondary" onClick={save} disabled={busy || !dirty}>Save</button>
+                  <span className="save-state" data-testid="save-state" aria-live="polite">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : `Saved · revision ${revision}`}</span>
+                  <button type="button" className="secondary" onClick={reloadWorkspace} disabled={busy || saving}>Reload workspace</button>
+                  <button type="button" className="secondary" onClick={save} disabled={busy || saving || !dirty}>Save</button>
                   <button type="button" onClick={() => start('run')} disabled={busy || !!pollingJobId}>Run Tests</button>
                   <button type="button" onClick={() => start('submit')} disabled={busy || !!pollingJobId}>Submit</button>
                 </div>
               </>
             ) : <p className="empty-state">Choose a problem to begin.</p>}
+            {saveError && <p role="alert" className="error">{saveError}</p>}
             {error && <p role="alert" className="error">{error}</p>}
             {notice && <p role="status" className="notice">{notice}</p>}
             <div className="output-panel">
