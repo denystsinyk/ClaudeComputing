@@ -113,7 +113,8 @@ class LocalDockerExecutor:
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--pids-limit", "64", "--memory", "256m", "--cpus", "1",
                 "--tmpfs", "/tmp:rw,nosuid,size=32m",
-                "--user", f"{os.getuid()}:{os.getgid()}",
+                # Docker Desktop on Windows has no host UID; the image's default user applies.
+                *(["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []),
                 "--mount", f"type=bind,src={input_dir},dst=/input,readonly",
                 "--mount", f"type=bind,src={output_dir},dst=/output",
                 "-e", "RUNNER_INPUT=/input/job.zip",
