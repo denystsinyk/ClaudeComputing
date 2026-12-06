@@ -123,6 +123,11 @@ resource "aws_iam_role_policy" "api" {
       },
       {
         Effect   = "Allow"
+        Action   = ["s3:DeleteObject"]
+        Resource = "${var.artifacts_bucket_arn}/workspaces/*"
+      },
+      {
+        Effect   = "Allow"
         Action   = ["sqs:SendMessage", "sqs:GetQueueAttributes"]
         Resource = var.execution_queue_arn
       }
