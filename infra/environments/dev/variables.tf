@@ -57,8 +57,3 @@ variable "api_lambda_zip_path" {
   type    = string
   default = null
 }
-
-variable "generation_lambda_zip_path" {
-  type    = string
-  default = null
-}

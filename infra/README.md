@@ -6,9 +6,9 @@ Terraform declarations for the `dev` AWS environment (`RFC.md` Target Architectu
 
 - `modules/networking`: VPC, private subnets, S3 Gateway Endpoint (`$0`), and toggleable ECR/Logs Interface VPC Endpoints (`single_az_endpoints = true` by default to minimize course credit usage; no NAT Gateways).
 - `modules/data`: `SudoSolver` DynamoDB table (`PK`, `SK`, `GSI1`) and private S3 artifacts bucket with lifecycle expiration on `jobs/*`.
-- `modules/queues`: `execution` and `generation` SQS queues with dead-letter queues.
+- `modules/queues`: `execution` SQS queue with a dead-letter queue.
 - `modules/execution`: ECR repository, CloudWatch Log Groups, ECS Cluster, Fargate runner task definition (no task IAM role, read-only rootfs, dropped capabilities), Dispatcher Lambda, Finalizer Lambda, and EventBridge rules.
-- `modules/api_auth`: Invite-only Cognito User Pool (`allow_admin_create_user_only = true`), API Gateway HTTP API with Cognito JWT authorizer, and API/Generation Lambdas (using placeholder zips until AWS API/Generation handlers are plugged in).
+- `modules/api_auth`: Invite-only Cognito User Pool (`allow_admin_create_user_only = true`), API Gateway HTTP API with Cognito JWT authorizer, and the API Lambda (using a placeholder zip until the AWS API handler is plugged in).
 - `modules/frontend`: Private S3 static site bucket + CloudFront distribution with Origin Access Control (OAC).
 - `modules/oidc_github`: GitHub Actions OIDC provider and scoped `ecr-push` / `deploy` IAM roles (no long-lived AWS keys in GitHub secrets).
 - `environments/dev`: Root module wiring all components together.

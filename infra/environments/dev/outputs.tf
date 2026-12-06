@@ -34,10 +34,6 @@ output "execution_queue_url" {
   value = module.queues.execution_queue_url
 }
 
-output "generation_queue_url" {
-  value = module.queues.generation_queue_url
-}
-
 output "ecr_repository_url" {
   value = module.execution.ecr_repository_url
 }

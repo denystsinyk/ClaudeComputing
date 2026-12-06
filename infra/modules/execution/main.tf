@@ -130,7 +130,7 @@ resource "aws_ecs_task_definition" "runner" {
 
 data "archive_file" "placeholder" {
   type        = "zip"
-  output_path = "${path.module}/.placeholder_execution.zip"
+  output_path = "${path.module}/.terraform-placeholder-execution.zip"
 
   source {
     content  = "def lambda_handler(event, context):\n    return {'status': 'placeholder_not_packaged'}\n"
@@ -177,9 +177,12 @@ resource "aws_iam_role_policy" "dispatcher" {
         Resource = var.execution_queue_arn
       },
       {
-        Effect   = "Allow"
-        Action   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
-        Resource = var.dynamodb_table_arn
+        Effect = "Allow"
+        Action = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query"]
+        Resource = [
+          var.dynamodb_table_arn,
+          "${var.dynamodb_table_arn}/index/*"
+        ]
       },
       {
         Effect   = "Allow"

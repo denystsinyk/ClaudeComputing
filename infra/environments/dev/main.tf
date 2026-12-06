@@ -57,22 +57,18 @@ module "frontend" {
 module "api_auth" {
   source = "../../modules/api_auth"
 
-  name_prefix               = local.name_prefix
-  dynamodb_table_name       = module.data.dynamodb_table_name
-  dynamodb_table_arn        = module.data.dynamodb_table_arn
-  artifacts_bucket_name     = module.data.artifacts_bucket_name
-  artifacts_bucket_arn      = module.data.artifacts_bucket_arn
-  execution_queue_url       = module.queues.execution_queue_url
-  execution_queue_arn       = module.queues.execution_queue_arn
-  generation_queue_url      = module.queues.generation_queue_url
-  generation_queue_arn      = module.queues.generation_queue_arn
-  ssm_user_keys_arn_pattern = module.data.ssm_user_keys_arn_pattern
+  name_prefix           = local.name_prefix
+  dynamodb_table_name   = module.data.dynamodb_table_name
+  dynamodb_table_arn    = module.data.dynamodb_table_arn
+  artifacts_bucket_name = module.data.artifacts_bucket_name
+  artifacts_bucket_arn  = module.data.artifacts_bucket_arn
+  execution_queue_url   = module.queues.execution_queue_url
+  execution_queue_arn   = module.queues.execution_queue_arn
   cors_allow_origins = [
     "https://${module.frontend.cloudfront_domain_name}",
     "http://127.0.0.1:5173",
   ]
-  api_lambda_zip_path        = var.api_lambda_zip_path
-  generation_lambda_zip_path = var.generation_lambda_zip_path
+  api_lambda_zip_path = var.api_lambda_zip_path
 }
 
 module "oidc_github" {

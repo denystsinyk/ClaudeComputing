@@ -26,18 +26,6 @@ variable "execution_queue_arn" {
   type = string
 }
 
-variable "generation_queue_url" {
-  type = string
-}
-
-variable "generation_queue_arn" {
-  type = string
-}
-
-variable "ssm_user_keys_arn_pattern" {
-  type = string
-}
-
 variable "cors_allow_origins" {
   type = list(string)
 }
@@ -55,14 +43,4 @@ variable "api_lambda_zip_path" {
 variable "api_lambda_handler" {
   type    = string
   default = "backend.aws.api.lambda_handler"
-}
-
-variable "generation_lambda_zip_path" {
-  type    = string
-  default = null
-}
-
-variable "generation_lambda_handler" {
-  type    = string
-  default = "services.generator.aws.lambda_handler"
 }

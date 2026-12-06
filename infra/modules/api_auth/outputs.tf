@@ -13,7 +13,3 @@ output "cognito_user_pool_client_id" {
 output "api_lambda_arn" {
   value = aws_lambda_function.api.arn
 }
-
-output "generator_lambda_arn" {
-  value = aws_lambda_function.generator.arn
-}
