@@ -20,10 +20,8 @@ from backend.aws.execution_store import (
 from backend.aws.finalizer import FinalizerConfig, FinalizerService
 from backend.execution import JobLifecycle
 from backend.jobs import ActiveJobError
+from backend.tests.aws_helpers import BUCKET_NAME, REGION, TABLE_NAME, create_table
 
-TABLE_NAME = "SudoSolver"
-BUCKET_NAME = "sudosolver-test-artifacts"
-REGION = "us-east-1"
 
 
 class FakeEcsClient:
@@ -40,33 +38,6 @@ class FakeEcsClient:
             "tasks": [{"taskArn": f"arn:aws:ecs:us-east-1:123456789012:task/test/{len(self.calls)}"}],
             "failures": [],
         }
-
-
-def _create_table(dynamodb_client: Any) -> None:
-    dynamodb_client.create_table(
-        TableName=TABLE_NAME,
-        KeySchema=[
-            {"AttributeName": "PK", "KeyType": "HASH"},
-            {"AttributeName": "SK", "KeyType": "RANGE"},
-        ],
-        AttributeDefinitions=[
-            {"AttributeName": "PK", "AttributeType": "S"},
-            {"AttributeName": "SK", "AttributeType": "S"},
-            {"AttributeName": "GSI1PK", "AttributeType": "S"},
-            {"AttributeName": "GSI1SK", "AttributeType": "S"},
-        ],
-        GlobalSecondaryIndexes=[
-            {
-                "IndexName": "GSI1",
-                "KeySchema": [
-                    {"AttributeName": "GSI1PK", "KeyType": "HASH"},
-                    {"AttributeName": "GSI1SK", "KeyType": "RANGE"},
-                ],
-                "Projection": {"ProjectionType": "ALL"},
-            }
-        ],
-        BillingMode="PAY_PER_REQUEST",
-    )
 
 
 def _ecs_stopped_event(
@@ -111,7 +82,7 @@ def aws_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         s3_client = boto3.client("s3", region_name=REGION)
         sqs_client = boto3.client("sqs", region_name=REGION)
 
-        _create_table(ddb_client)
+        create_table(ddb_client)
         s3_client.create_bucket(Bucket=BUCKET_NAME)
         queue_url = sqs_client.create_queue(QueueName="sudosolver-execution")["QueueUrl"]
         table = ddb_resource.Table(TABLE_NAME)

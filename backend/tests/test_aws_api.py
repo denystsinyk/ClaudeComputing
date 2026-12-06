@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import base64
+import io
+import json
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+from zipfile import ZipFile
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from backend.aws.api import ApiAdapters, ApiConfig, AuthorizerClaimsIdentity, LambdaApi
+from backend.aws.dispatcher import SqsDispatcher
+from backend.aws.execution_store import (
+    DynamoJobRepository,
+    DynamoSubmissionRepository,
+    job_input_key,
+    submission_snapshot_key,
+)
+from backend.aws.workspace_store import S3WorkspaceRepository
+from backend.execution import JobLifecycle
+from backend.tests.aws_helpers import BUCKET_NAME, REGION, TABLE_NAME, create_table
+from backend.workspaces import LocalWorkspaceStore, WorkspaceConflict
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+POOL_ID = "us-east-1_TestPool"
+CLIENT_ID = "spa-client-id"
+ISSUER = f"https://cognito-idp.{REGION}.amazonaws.com/{POOL_ID}"
+ALICE = "11111111-aaaa-4aaa-8aaa-111111111111"
+BOB = "22222222-bbbb-4bbb-8bbb-222222222222"
+
+
+def access_claims(sub: str = ALICE, **overrides: str) -> dict[str, str]:
+    return {
+        "iss": ISSUER,
+        "token_use": "access",
+        "client_id": CLIENT_ID,
+        "sub": sub,
+        **overrides,
+    }
+
+
+def http_event(
+    method: str,
+    path: str,
+    claims: dict[str, str] | None = None,
+    body: object = None,
+    *,
+    base64_body: bool = False,
+) -> dict[str, Any]:
+    raw = body if isinstance(body, str) or body is None else json.dumps(body)
+    if base64_body and raw is not None:
+        raw = base64.b64encode(raw.encode()).decode()
+    context: dict[str, Any] = {"http": {"method": method, "path": path}}
+    if claims is not None:
+        context["authorizer"] = {"jwt": {"claims": claims, "scopes": None}}
+    return {
+        "version": "2.0",
+        "rawPath": path,
+        "requestContext": context,
+        "body": raw,
+        "isBase64Encoded": base64_body,
+    }
+
+
+def payload(response: dict[str, Any]) -> dict[str, Any]:
+    assert response["headers"]["Cache-Control"] == "no-store"
+    return json.loads(response["body"])
+
+
+@pytest.fixture
+def aws(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        monkeypatch.setenv(name, "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", REGION)
+    with mock_aws():
+        ddb_client = boto3.client("dynamodb", region_name=REGION)
+        create_table(ddb_client)
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.create_bucket(Bucket=BUCKET_NAME)
+        sqs = boto3.client("sqs", region_name=REGION)
+        queue_url = sqs.create_queue(QueueName="sudosolver-execution")["QueueUrl"]
+        table = boto3.resource("dynamodb", region_name=REGION).Table(TABLE_NAME)
+        yield {"table": table, "s3": s3, "sqs": sqs, "queue_url": queue_url}
+
+
+@pytest.fixture
+def lambda_api(aws: dict[str, Any]) -> LambdaApi:
+    table, s3 = aws["table"], aws["s3"]
+    lifecycle = JobLifecycle(
+        DynamoJobRepository(table), DynamoSubmissionRepository(table, s3, BUCKET_NAME)
+    )
+    adapters = ApiAdapters(
+        lifecycle=lifecycle,
+        dispatcher=SqsDispatcher(s3, aws["sqs"], BUCKET_NAME, aws["queue_url"]),
+        workspaces=S3WorkspaceRepository(table, s3, BUCKET_NAME),
+    )
+    config = ApiConfig(TABLE_NAME, BUCKET_NAME, aws["queue_url"], POOL_ID, CLIENT_ID, REGION)
+    return LambdaApi(config, adapters, EXAMPLES)
+
+
+def snapshot_keys(aws: dict[str, Any], prefix: str) -> list[str]:
+    listed = aws["s3"].list_objects_v2(Bucket=BUCKET_NAME, Prefix=prefix)
+    return sorted(item["Key"] for item in listed.get("Contents", []))
+
+
+def starter(lambda_api: LambdaApi) -> dict[str, str]:
+    return payload(
+        lambda_api.handle_event(http_event("GET", "/problems/task-store", access_claims()))
+    )["files"]
+
+
+# --- Identity -----------------------------------------------------------------------------
+
+
+def test_claims_identity_accepts_access_and_id_tokens() -> None:
+    assert AuthorizerClaimsIdentity(access_claims(), CLIENT_ID, ISSUER).user_id(None) == ALICE
+    id_claims = {"iss": ISSUER, "token_use": "id", "aud": CLIENT_ID, "sub": BOB}
+    assert AuthorizerClaimsIdentity(id_claims, CLIENT_ID, ISSUER).user_id(None) == BOB
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        None,
+        {},
+        access_claims(iss="https://cognito-idp.us-east-1.amazonaws.com/other-pool"),
+        access_claims(client_id="another-app"),
+        access_claims(token_use="refresh"),
+        {"iss": ISSUER, "token_use": "id", "aud": "another-app", "sub": ALICE},
+        access_claims(sub=""),
+        access_claims(sub="../etc"),
+        access_claims(sub="USER#x"),
+    ],
+)
+def test_claims_identity_fails_closed(claims: object) -> None:
+    assert AuthorizerClaimsIdentity(claims, CLIENT_ID, ISSUER).user_id("Bearer ignored") is None
+
+
+def test_health_is_public_and_other_routes_require_valid_claims(lambda_api: LambdaApi) -> None:
+    health = lambda_api.handle_event(http_event("GET", "/health"))
+    assert health["statusCode"] == 200 and payload(health) == {"status": "ok"}
+
+    for claims in (None, access_claims(client_id="another-app")):
+        denied = lambda_api.handle_event(http_event("GET", "/problems", claims))
+        assert denied["statusCode"] == 401
+        assert payload(denied) == {"error": {"code": "unauthorized"}}
+
+    catalog = lambda_api.handle_event(http_event("GET", "/problems", access_claims()))
+    assert catalog["statusCode"] == 200
+    assert "task-store" in {problem["id"] for problem in payload(catalog)["problems"]}
+
+
+# --- Run / submit / jobs ------------------------------------------------------------------
+
+
+def test_run_persists_job_uploads_input_and_enqueues(
+    lambda_api: LambdaApi, aws: dict[str, Any]
+) -> None:
+    files = starter(lambda_api)
+    response = lambda_api.handle_event(
+        http_event("POST", "/problems/task-store/run", access_claims(), {"files": files})
+    )
+    assert response["statusCode"] == 202
+    job_id = payload(response)["jobId"]
+
+    item = aws["table"].get_item(Key={"PK": f"JOB#{job_id}", "SK": "META"})["Item"]
+    assert item["userId"] == ALICE and item["status"] == "QUEUED"
+    archive = aws["s3"].get_object(Bucket=BUCKET_NAME, Key=job_input_key(job_id))["Body"].read()
+    with ZipFile(io.BytesIO(archive)) as job_zip:
+        names = set(job_zip.namelist())
+    assert "job.json" in names and not any("hidden" in name for name in names)
+    messages = aws["sqs"].receive_message(QueueUrl=aws["queue_url"])["Messages"]
+    assert json.loads(messages[0]["Body"]) == {"jobId": job_id}
+
+    owner = lambda_api.handle_event(http_event("GET", f"/jobs/{job_id}", access_claims()))
+    assert owner["statusCode"] == 200 and payload(owner)["status"] == "QUEUED"
+    other = lambda_api.handle_event(http_event("GET", f"/jobs/{job_id}", access_claims(BOB)))
+    assert other["statusCode"] == 404
+
+    busy = lambda_api.handle_event(
+        http_event("POST", "/problems/task-store/run", access_claims(), {"files": files})
+    )
+    assert busy["statusCode"] == 409
+
+
+def test_submit_stores_private_snapshot_and_history(
+    lambda_api: LambdaApi, aws: dict[str, Any]
+) -> None:
+    files = starter(lambda_api)
+    response = lambda_api.handle_event(
+        http_event(
+            "POST",
+            "/problems/task-store/submit",
+            access_claims(),
+            {"files": files},
+            base64_body=True,
+        )
+    )
+    assert response["statusCode"] == 202
+    body = payload(response)
+    key = submission_snapshot_key(ALICE, "task-store", body["submissionId"])
+    assert aws["s3"].head_object(Bucket=BUCKET_NAME, Key=key)
+
+    history = lambda_api.handle_event(
+        http_event("GET", "/problems/task-store/submissions", access_claims())
+    )
+    assert [entry["submissionId"] for entry in payload(history)["submissions"]] == [
+        body["submissionId"]
+    ]
+    bob_history = lambda_api.handle_event(
+        http_event("GET", "/problems/task-store/submissions", access_claims(BOB))
+    )
+    assert payload(bob_history)["submissions"] == []
+
+
+@pytest.mark.parametrize(
+    ("event", "code"),
+    [
+        (
+            http_event("POST", "/problems/task-store/run", access_claims(), "not json"),
+            "invalid_json",
+        ),
+        (
+            {
+                **http_event("POST", "/problems/task-store/run", access_claims(), "x"),
+                "body": "%%%",
+                "isBase64Encoded": True,
+            },
+            "invalid_json",
+        ),
+        (
+            http_event("POST", "/problems/task-store/run", access_claims(), "x" * 300_000),
+            "request_too_large",
+        ),
+    ],
+)
+def test_malformed_bodies_are_rejected(lambda_api: LambdaApi, event: dict, code: str) -> None:
+    response = lambda_api.handle_event(event)
+    assert response["statusCode"] == 400
+    assert payload(response) == {"error": {"code": code}}
+
+
+def test_unexpected_store_errors_become_internal_error(
+    lambda_api: LambdaApi, aws: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    aws["table"].delete()
+    response = lambda_api.handle_event(http_event("GET", "/jobs/abc", access_claims()))
+    assert response["statusCode"] == 500
+    assert payload(response) == {"error": {"code": "internal_error"}}
+    assert ALICE not in capsys.readouterr().out
+
+
+# --- Workspaces ---------------------------------------------------------------------------
+
+
+def test_workspace_round_trip_through_lambda(lambda_api: LambdaApi, aws: dict[str, Any]) -> None:
+    path = "/problems/task-store/workspace"
+    initial = payload(lambda_api.handle_event(http_event("GET", path, access_claims())))
+    assert initial["revision"] == 0 and initial["updatedAt"] is None
+
+    files = {**initial["files"], "task_store.py": "# saved in AWS\n"}
+    saved = lambda_api.handle_event(
+        http_event("PUT", path, access_claims(), {"files": files, "revision": 0})
+    )
+    assert saved["statusCode"] == 200 and payload(saved)["revision"] == 1
+    assert payload(lambda_api.handle_event(http_event("GET", path, access_claims()))) == payload(
+        saved
+    )
+
+    stale = lambda_api.handle_event(
+        http_event("PUT", path, access_claims(), {"files": files, "revision": 0})
+    )
+    assert stale["statusCode"] == 409
+    assert payload(stale) == {"error": {"code": "workspace_conflict"}}
+    assert (
+        payload(lambda_api.handle_event(http_event("GET", path, access_claims(BOB))))["revision"]
+        == 0
+    )
+    assert len(snapshot_keys(aws, f"workspaces/{ALICE}/task-store/")) == 1
+
+
+@pytest.fixture(params=["local", "aws"])
+def workspace_store(request: pytest.FixtureRequest, tmp_path: Path) -> Any:
+    if request.param == "local":
+        return LocalWorkspaceStore(tmp_path / "workspaces.sqlite3")
+    aws = request.getfixturevalue("aws")
+    return S3WorkspaceRepository(aws["table"], aws["s3"], BUCKET_NAME)
+
+
+def test_workspace_contract_cas_and_isolation(workspace_store: Any) -> None:
+    assert workspace_store.get("alice", "task-store") is None
+    first = workspace_store.save("alice", "task-store", {"task.py": "v1"}, 0)
+    assert first.revision == 1 and first.updated_at
+    second = workspace_store.save("alice", "task-store", {"task.py": "v2"}, 1)
+    assert second.revision == 2
+
+    for stale_revision in (0, 1, 5):
+        with pytest.raises(WorkspaceConflict):
+            workspace_store.save("alice", "task-store", {"task.py": "stale"}, stale_revision)
+    loaded = workspace_store.get("alice", "task-store")
+    assert (loaded.files, loaded.revision) == ({"task.py": "v2"}, 2)
+    assert workspace_store.get("bob", "task-store") is None
+    assert workspace_store.get("alice", "other-problem") is None
+    with pytest.raises(ValueError):
+        workspace_store.save("alice", "task-store", {"task.py": "x"}, -1)
+
+
+def test_workspace_contract_concurrent_first_save(workspace_store: Any) -> None:
+    def save(content: str) -> str:
+        try:
+            workspace_store.save("alice", "task-store", {"task.py": content}, 0)
+            return content
+        except WorkspaceConflict:
+            return "conflict"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(save, ["a", "b"]))
+    assert outcomes.count("conflict") == 1
+    winner = next(outcome for outcome in outcomes if outcome != "conflict")
+    assert workspace_store.get("alice", "task-store").files == {"task.py": winner}
+
+
+def test_s3_workspace_cleans_up_orphans_and_previous_snapshots(aws: dict[str, Any]) -> None:
+    store = S3WorkspaceRepository(aws["table"], aws["s3"], BUCKET_NAME)
+    prefix = "workspaces/alice/task-store/"
+    store.save("alice", "task-store", {"task.py": "v1"}, 0)
+    first_keys = snapshot_keys(aws, prefix)
+    store.save("alice", "task-store", {"task.py": "v2"}, 1)
+    second_keys = snapshot_keys(aws, prefix)
+    assert len(second_keys) == 1 and second_keys != first_keys
+
+    with pytest.raises(WorkspaceConflict):
+        store.save("alice", "task-store", {"task.py": "lost"}, 1)
+    assert snapshot_keys(aws, prefix) == second_keys
+
+    item = aws["table"].get_item(Key={"PK": "USER#alice", "SK": "WORKSPACE#task-store"})["Item"]
+    assert item["itemType"] == "WORKSPACE" and item["snapshotKey"] == second_keys[0]
