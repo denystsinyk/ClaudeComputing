@@ -13,6 +13,7 @@ module "networking" {
 
   name_prefix          = local.name_prefix
   aws_region           = var.aws_region
+  artifacts_bucket_arn = module.data.artifacts_bucket_arn
   enable_vpc_endpoints = var.enable_vpc_endpoints
   single_az_endpoints  = var.single_az_endpoints
 }

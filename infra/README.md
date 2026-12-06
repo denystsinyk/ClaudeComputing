@@ -4,7 +4,7 @@ Terraform declarations for the `dev` AWS environment (`RFC.md` Target Architectu
 
 ## Module layout
 
-- `modules/networking`: VPC, private subnets, S3 Gateway Endpoint (`$0`), and toggleable ECR/Logs Interface VPC Endpoints (`single_az_endpoints = true` by default to minimize course credit usage; no NAT Gateways).
+- `modules/networking`: VPC, private subnets, S3 Gateway Endpoint (`$0`; its endpoint policy limits runner tasks to `jobs/*/input.zip` reads, `jobs/*/results.json` writes in the artifacts bucket, and ECR image layers), and toggleable ECR/Logs Interface VPC Endpoints (`single_az_endpoints = true` by default to minimize course credit usage; no NAT Gateways).
 - `modules/data`: `SudoSolver` DynamoDB table (`PK`, `SK`, `GSI1`) and private S3 artifacts bucket with lifecycle expiration on `jobs/*`.
 - `modules/queues`: `execution` SQS queue with a dead-letter queue.
 - `modules/execution`: ECR repository, CloudWatch Log Groups, ECS Cluster, Fargate runner task definition (no task IAM role, read-only rootfs, dropped capabilities), Dispatcher Lambda, Finalizer Lambda, and EventBridge rules.
