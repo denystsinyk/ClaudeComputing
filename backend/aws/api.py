@@ -13,7 +13,7 @@ from typing import Any
 
 import boto3
 
-from backend.api import MAX_REQUEST_BYTES, Api, Response
+from backend.api import Api, Response
 from backend.aws.dispatcher import SqsDispatcher
 from backend.aws.execution_store import DynamoJobRepository, DynamoSubmissionRepository
 from backend.aws.logging_utils import log_event
@@ -22,6 +22,8 @@ from backend.execution import JobLifecycle
 from backend.ports import Dispatcher, WorkspaceRepository
 
 EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
+# Not valid UTF-8, so routes that parse a body reject it as invalid_json after auth.
+UNDECODABLE_BODY = bytes([0xFF])
 COGNITO_SUB = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}\Z")
 RESPONSE_HEADERS = {
     "Content-Type": "application/json; charset=utf-8",
@@ -106,12 +108,9 @@ class LambdaApi:
         context = event.get("requestContext") or {}
         method = (context.get("http") or {}).get("method", "")
         path = event.get("rawPath", "")
-        try:
-            body = self._body(event)
-        except ValueError:
-            return self._respond(Response(400, {"error": {"code": "invalid_json"}}))
-        if len(body) > MAX_REQUEST_BYTES:
-            return self._respond(Response(400, {"error": {"code": "request_too_large"}}))
+        # Body errors are left to Api so identity is checked first and /health ignores the
+        # body, matching the local server. Api enforces MAX_REQUEST_BYTES where it parses JSON.
+        body = self._body(event)
 
         claims = ((context.get("authorizer") or {}).get("jwt") or {}).get("claims")
         api = Api(
@@ -140,13 +139,13 @@ class LambdaApi:
         if raw is None:
             return b""
         if not isinstance(raw, str):
-            raise ValueError("invalid body")
+            return UNDECODABLE_BODY
         if event.get("isBase64Encoded"):
-            # API Gateway caps payloads at 10 MB, so decoding before the size check is bounded.
+            # API Gateway caps payloads at 10 MB, so decoding before Api's size check is bounded.
             try:
                 return base64.b64decode(raw, validate=True)
-            except (binascii.Error, ValueError) as exc:
-                raise ValueError("invalid body") from exc
+            except (binascii.Error, ValueError):
+                return UNDECODABLE_BODY
         return raw.encode("utf-8", errors="surrogatepass")
 
     @staticmethod

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import zipfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -22,7 +23,11 @@ from backend.aws.execution_store import (
     job_input_key,
     submission_snapshot_key,
 )
-from backend.aws.workspace_store import S3WorkspaceRepository
+from backend.aws.workspace_store import (
+    MAX_SNAPSHOT_BYTES,
+    S3WorkspaceRepository,
+    WorkspaceStoreError,
+)
 from backend.execution import JobLifecycle
 from backend.tests.aws_helpers import BUCKET_NAME, REGION, TABLE_NAME, create_table
 from backend.workspaces import LocalWorkspaceStore, WorkspaceConflict
@@ -312,6 +317,12 @@ def test_workspace_contract_cas_and_isolation(workspace_store: Any) -> None:
 
 
 def test_workspace_contract_concurrent_first_save(workspace_store: Any) -> None:
+    if isinstance(workspace_store, S3WorkspaceRepository):
+        # moto evaluates DynamoDB conditions and writes without a lock, so two threads can
+        # both pass attribute_not_exists (real DynamoDB is atomic). The AWS store's conflict
+        # handling is covered deterministically by the sequential stale-save contract test.
+        pytest.skip("moto conditional writes are not atomic across threads")
+
     def save(content: str) -> str:
         try:
             workspace_store.save("alice", "task-store", {"task.py": content}, 0)
@@ -412,3 +423,80 @@ def test_get_rereads_pointer_when_s3_reports_missing_snapshot_as_403(
     always_denied = AccessDeniedOnceS3(aws["s3"], failures=2)
     with pytest.raises(ClientError):
         S3WorkspaceRepository(aws["table"], always_denied, BUCKET_NAME).get("alice", "task-store")
+
+
+def test_body_errors_are_checked_after_identity_like_local_server(lambda_api: LambdaApi) -> None:
+    bad_base64 = {"body": "%%%", "isBase64Encoded": True}
+    health = lambda_api.handle_event({**http_event("GET", "/health"), **bad_base64})
+    assert health["statusCode"] == 200
+
+    for body_overrides in (bad_base64, {"body": "x" * 300_000, "isBase64Encoded": False}):
+        anonymous = lambda_api.handle_event(
+            {**http_event("POST", "/problems/task-store/run"), **body_overrides}
+        )
+        assert anonymous["statusCode"] == 401
+
+
+def _zip_bytes(entries: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, contents in entries.items():
+            archive.writestr(name, contents)
+    return buffer.getvalue()
+
+
+def _point_workspace_at(aws: dict[str, Any], key: str, data: bytes) -> S3WorkspaceRepository:
+    aws["s3"].put_object(Bucket=BUCKET_NAME, Key=key, Body=data)
+    aws["table"].put_item(
+        Item={
+            "PK": "USER#alice",
+            "SK": "WORKSPACE#task-store",
+            "revision": 1,
+            "snapshotKey": key,
+            "updatedAt": "2026-12-06T00:00:00.000+00:00",
+        }
+    )
+    return S3WorkspaceRepository(aws["table"], aws["s3"], BUCKET_NAME)
+
+
+def test_snapshot_reads_are_bounded_by_decompressed_bytes(aws: dict[str, Any]) -> None:
+    # Highly compressible: tiny on disk, but expands past MAX_SNAPSHOT_BYTES.
+    bomb = _zip_bytes({"task.py": b"0" * (MAX_SNAPSHOT_BYTES + 1)})
+    assert len(bomb) < MAX_SNAPSHOT_BYTES
+    store = _point_workspace_at(aws, "workspaces/alice/task-store/bomb.zip", bomb)
+    with pytest.raises(WorkspaceStoreError, match="too large"):
+        store.get("alice", "task-store")
+
+
+def test_corrupt_snapshot_is_reported_as_invalid(aws: dict[str, Any]) -> None:
+    good = _zip_bytes({"task.py": b"print('hello world') " * 50})
+    # Set the first deflate block to the reserved type, so decompression raises zlib.error
+    # (previously unclassified) while the zip directory stays readable.
+    member_data = 30 + len("task.py")
+    corrupt = good[:member_data] + bytes([0xFF]) + good[member_data + 1 :]
+    store = _point_workspace_at(aws, "workspaces/alice/task-store/corrupt.zip", corrupt)
+    with pytest.raises(WorkspaceStoreError, match="invalid"):
+        store.get("alice", "task-store")
+
+
+def test_successful_save_sweeps_stale_orphan_snapshots(aws: dict[str, Any]) -> None:
+    prefix = "workspaces/alice/task-store/"
+    orphan = f"{prefix}rev-9-crashed.zip"
+    aws["s3"].put_object(Bucket=BUCKET_NAME, Key=orphan, Body=b"left behind")
+    other_user = "workspaces/bob/task-store/rev-1-x.zip"
+    aws["s3"].put_object(Bucket=BUCKET_NAME, Key=other_user, Body=b"bob")
+
+    fresh = S3WorkspaceRepository(aws["table"], aws["s3"], BUCKET_NAME)
+    fresh.save("alice", "task-store", {"task.py": "v1"}, 0)
+    # Too new to be safely considered abandoned: an in-flight save may still commit it.
+    assert orphan in snapshot_keys(aws, prefix)
+
+    sweeping = S3WorkspaceRepository(
+        aws["table"], aws["s3"], BUCKET_NAME, stale_snapshot_seconds=-60
+    )
+    saved = sweeping.save("alice", "task-store", {"task.py": "v2"}, 1)
+    remaining = snapshot_keys(aws, prefix)
+    assert len(remaining) == 1 and orphan not in remaining
+    assert sweeping.get("alice", "task-store").files == {"task.py": "v2"}
+    assert saved.revision == 2
+    assert snapshot_keys(aws, "workspaces/bob/") == [other_user]

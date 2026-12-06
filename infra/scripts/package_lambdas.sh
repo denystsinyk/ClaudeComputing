@@ -18,10 +18,23 @@ rm -rf \
   "${STAGING_DIR}/backend/tests" \
   "${STAGING_DIR}/backend/__pycache__" \
   "${STAGING_DIR}/backend/aws/__pycache__"
+# Drop local caches and editor/venv state (.pytest_cache, .venv, .ruff_cache, ...).
+find "${STAGING_DIR}" -mindepth 1 -name '.*' -prune -exec rm -rf {} +
 find "${STAGING_DIR}" -name '__pycache__' -type d -prune -exec rm -rf {} +
 find "${STAGING_DIR}" -name '*.pyc' -delete
 
-PYTHON="$(command -v python3 || command -v python)"
+# Pick an interpreter that actually runs (the Windows Store python3 alias exists but doesn't).
+PYTHON=""
+for candidate in python3 python; do
+  if command -v "${candidate}" >/dev/null 2>&1 && "${candidate}" -c "" >/dev/null 2>&1; then
+    PYTHON="${candidate}"
+    break
+  fi
+done
+if [ -z "${PYTHON}" ]; then
+  echo "package_lambdas.sh: no working python3 or python found" >&2
+  exit 1
+fi
 
 # Paths go in as arguments so Git Bash on Windows translates them for a native Python.
 "${PYTHON}" - "${STAGING_DIR}" "${OUTPUT_ZIP}" <<'PY'
