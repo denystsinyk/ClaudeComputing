@@ -69,7 +69,7 @@ it('uses a red result background when a visible test fails', async () => {
       'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
       'GET /problems/task-store/submissions': { submissions: [] },
       'POST /problems/task-store/run': { jobId: 'job-1', status: 'QUEUED' },
-      'GET /jobs/job-1': { jobId: 'job-1', problemId: 'task-store', mode: 'run', status: 'COMPLETED', result: { verdict: 'FAIL', summary: { passed: 1, failed: 1, errors: 0, skipped: 0, duration_ms: 1 }, tests: [{ name: 'test_one', status: 'PASSED' }, { name: 'test_two', status: 'FAILED', message: 'assertion failed' }] } },
+      'GET /jobs/job-1': { jobId: 'job-1', problemId: 'task-store', mode: 'run', status: 'COMPLETED', result: { verdict: 'FAIL', summary: { passed: 1, failed: 1, errors: 0, skipped: 0, duration_ms: 31 }, tests: [{ name: 'test_one', status: 'PASSED', duration_ms: 0 }, { name: 'test_two', status: 'FAILED', duration_ms: 12, message: 'assertion failed' }] } },
     }
     return new Response(JSON.stringify(payloads[`${method} ${path}`]), { status: 200 })
   }))
@@ -84,6 +84,9 @@ it('uses a red result background when a visible test fails', async () => {
   expect(screen.getByText('FAILED')).toHaveClass('status-fail')
   expect(screen.getByText('PASSED')).toHaveClass('status-pass')
   expect(screen.getByText('assertion failed')).toBeInTheDocument()
+  expect(screen.getByText('Execution time: 31 ms')).toBeInTheDocument()
+  expect(screen.getByText('test_one · 0 ms')).toBeInTheDocument()
+  expect(screen.getByText('test_two · 12 ms')).toBeInTheDocument()
 })
 
 it('lets learners select a second catalog problem without provider settings', async () => {
