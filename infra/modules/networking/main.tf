@@ -87,6 +87,36 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_endpoint_type = "Gateway"
   route_table_ids   = [aws_route_table.private.id]
 
+  # The VPC has no NAT or internet gateway, so this endpoint is the runner's only path to S3.
+  # Untrusted code can therefore reach only the runner's own job objects and ECR image layers;
+  # any other bucket or key (including attacker-owned buckets) is implicitly denied.
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "RunnerJobInput"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "${var.artifacts_bucket_arn}/jobs/*/input.zip"
+      },
+      {
+        Sid       = "RunnerJobResult"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:PutObject"
+        Resource  = "${var.artifacts_bucket_arn}/jobs/*/results.json"
+      },
+      {
+        Sid       = "EcrImageLayers"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "arn:aws:s3:::prod-${var.aws_region}-starport-layer-bucket/*"
+      }
+    ]
+  })
+
   tags = {
     Name = "${var.name_prefix}-s3-gateway"
   }
@@ -98,7 +128,7 @@ resource "aws_vpc_security_group_egress_rule" "runner_to_s3" {
   from_port         = 443
   to_port           = 443
   ip_protocol       = "tcp"
-  description       = "HTTPS to S3 Gateway Endpoint for presigned URLs and ECR image layers"
+  description       = "HTTPS to S3 Gateway Endpoint (endpoint policy limits it to job objects and ECR layers)"
 }
 
 locals {

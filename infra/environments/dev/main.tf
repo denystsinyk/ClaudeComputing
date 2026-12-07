@@ -13,6 +13,7 @@ module "networking" {
 
   name_prefix          = local.name_prefix
   aws_region           = var.aws_region
+  artifacts_bucket_arn = module.data.artifacts_bucket_arn
   enable_vpc_endpoints = var.enable_vpc_endpoints
   single_az_endpoints  = var.single_az_endpoints
 }
@@ -68,7 +69,8 @@ module "api_auth" {
     "https://${module.frontend.cloudfront_domain_name}",
     "http://127.0.0.1:5173",
   ]
-  api_lambda_zip_path = var.api_lambda_zip_path
+  # The API Lambda shares the packaged backend zip (backend/ + examples/) when present.
+  api_lambda_zip_path = var.api_lambda_zip_path != null ? var.api_lambda_zip_path : local.exec_zip
 }
 
 module "oidc_github" {

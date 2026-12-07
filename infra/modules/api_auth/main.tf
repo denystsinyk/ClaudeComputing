@@ -123,6 +123,18 @@ resource "aws_iam_role_policy" "api" {
       },
       {
         Effect   = "Allow"
+        Action   = ["s3:DeleteObject"]
+        Resource = "${var.artifacts_bucket_arn}/workspaces/*"
+      },
+      {
+        # Lets S3 answer a missing key with 404 instead of 403, so a GET that races a
+        # concurrent workspace save can tell "snapshot replaced" from "access denied".
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = var.artifacts_bucket_arn
+      },
+      {
+        Effect   = "Allow"
         Action   = ["sqs:SendMessage", "sqs:GetQueueAttributes"]
         Resource = var.execution_queue_arn
       }
