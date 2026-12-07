@@ -117,7 +117,8 @@ resource "aws_iam_role_policy" "deploy" {
           "logs:*",
           "apigateway:*",
           "cognito-idp:*",
-          "ec2:*"
+          "ec2:*",
+          "budgets:*"
         ]
         Resource = "*"
       },

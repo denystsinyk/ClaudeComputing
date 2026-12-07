@@ -120,9 +120,23 @@ resource "aws_iam_role_policy" "api" {
         ]
       },
       {
-        Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject"]
-        Resource = "${var.artifacts_bucket_arn}/*"
+        # Job inputs and submission snapshots are write-only for the API.
+        Effect = "Allow"
+        Action = ["s3:PutObject"]
+        Resource = [
+          "${var.artifacts_bucket_arn}/jobs/*/input.zip",
+          "${var.artifacts_bucket_arn}/submissions/*",
+          "${var.artifacts_bucket_arn}/workspaces/*"
+        ]
+      },
+      {
+        # Workspace snapshots and the published problem catalog.
+        Effect = "Allow"
+        Action = ["s3:GetObject"]
+        Resource = [
+          "${var.artifacts_bucket_arn}/workspaces/*",
+          "${var.artifacts_bucket_arn}/problems/public/*"
+        ]
       },
       {
         Effect   = "Allow"
@@ -215,10 +229,33 @@ resource "aws_apigatewayv2_route" "authenticated_proxy" {
   target             = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
+resource "aws_cloudwatch_log_group" "api_access" {
+  name              = "/aws/apigateway/${var.name_prefix}-api"
+  retention_in_days = var.log_retention_days
+}
+
 resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.http.id
   name        = "$default"
   auto_deploy = true
+
+  default_route_settings {
+    throttling_burst_limit = var.api_throttling_burst_limit
+    throttling_rate_limit  = var.api_throttling_rate_limit
+  }
+
+  access_log_settings {
+    destination_arn = aws_cloudwatch_log_group.api_access.arn
+    format = jsonencode({
+      requestId        = "$context.requestId"
+      routeKey         = "$context.routeKey"
+      status           = "$context.status"
+      latencyMs        = "$context.responseLatency"
+      integrationError = "$context.integrationErrorMessage"
+      userId           = "$context.authorizer.claims.sub"
+      requestTime      = "$context.requestTime"
+    })
+  }
 }
 
 resource "aws_lambda_permission" "api_gateway" {

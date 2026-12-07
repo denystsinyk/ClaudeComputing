@@ -81,6 +81,8 @@ jobs:
         env:
           AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
           RUNNER_IMAGE_TAG: ${{ inputs.runner_image_tag }}
+          # Optional; keeps the budget in sync with local applies that set it in tfvars.
+          TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
 
       - name: Terraform Apply
         if: ${{ inputs.terraform_action == 'apply' }}

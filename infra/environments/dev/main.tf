@@ -84,3 +84,30 @@ module "oidc_github" {
   create_oidc_provider = var.create_oidc_provider
   ecr_repository_arn   = module.execution.ecr_repository_arn
 }
+
+# RFC observability: notify the team before the course account overspends.
+resource "aws_budgets_budget" "monthly" {
+  count = var.budget_alert_email == "" ? 0 : 1
+
+  name         = "${local.name_prefix}-monthly"
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 80
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.budget_alert_email]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = [var.budget_alert_email]
+  }
+}

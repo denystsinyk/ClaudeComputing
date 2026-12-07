@@ -67,3 +67,15 @@ variable "api_lambda_zip_path" {
   type    = string
   default = null
 }
+
+variable "budget_alert_email" {
+  type        = string
+  default     = ""
+  description = "Email for monthly AWS cost alerts. Leave empty to skip creating the budget."
+}
+
+variable "monthly_budget_usd" {
+  type        = number
+  default     = 20
+  description = "Monthly cost budget in USD for budget alerts."
+}
