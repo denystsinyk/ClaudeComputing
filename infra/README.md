@@ -20,14 +20,23 @@ queued jobs that have not started after 10 minutes so users can try again.
 
 ## Account migration note
 
-The target deployment account is **Sean Milliken's AWS account**. Placeholders (`sudosolver-tfstate-placeholder-acct`) are used in `backend.hcl.example`. Because account IDs are resolved dynamically via `aws_caller_identity`, migrating from a temporary test account to Sean's account only requires running `bootstrap_state.sh` in Sean's account and updating `backend.hcl` / GitHub repository variables.
+The target deployment account is **Sean Milliken's AWS account**. Follow the
+first-deployment steps with credentials for that account. Point your local
+backend configuration at its state bucket and configure GitHub with that bucket
+and the new role ARNs.
 
-## Fresh-clone bootstrap & deployment
+## First deployment to a fresh AWS account
 
-Prerequisites: Terraform `>= 1.10.0`, AWS CLI v2, Docker, and an authorized AWS IAM identity.
+Prerequisites: Terraform `>= 1.10.0`, AWS CLI v2, Docker, `uv`, and an
+authorized AWS IAM identity. Run the commands from the repository root. Both
+GitHub Actions AWS roles trust workflow runs from `main`.
 
-1. **Bootstrap the Terraform state bucket** (once per AWS account):
+1. **Confirm the target account and bootstrap the state bucket** (once per AWS
+   account). Use the same AWS region in `backend.hcl`, `terraform.tfvars`, and
+   the GitHub variables. The sample configuration uses `us-east-1`.
    ```sh
+   export AWS_REGION=us-east-1
+   aws sts get-caller-identity
    ./infra/scripts/bootstrap_state.sh
    ```
 2. **Configure backend and variables**:
@@ -36,26 +45,56 @@ Prerequisites: Terraform `>= 1.10.0`, AWS CLI v2, Docker, and an authorized AWS 
    cp infra/environments/dev/terraform.tfvars.example infra/environments/dev/terraform.tfvars
    # Edit backend.hcl with the bucket printed by bootstrap_state.sh
    ```
-3. **Package the Python execution Lambdas (`Dispatcher` and `Finalizer`)**:
+3. **Package the API, Dispatcher, and Finalizer Lambdas**:
    ```sh
    ./infra/scripts/package_lambdas.sh
    ```
-4. **Initialize, review plan, and apply**:
+4. **Create the stack with your local AWS credentials.** This first apply
+   creates the ECR repository and the OIDC roles that GitHub needs. The runner
+   cannot start until its image has been pushed.
    ```sh
    terraform -chdir=infra/environments/dev init -backend-config=backend.hcl
-   terraform -chdir=infra/environments/dev plan
-   terraform -chdir=infra/environments/dev apply
+   terraform -chdir=infra/environments/dev plan -out=bootstrap.tfplan
+   # Review the plan before applying.
+   terraform -chdir=infra/environments/dev apply bootstrap.tfplan
    ```
-5. **[Publish the catalog](../docs/problem-package.md#publish-to-the-private-catalog)** using the `artifacts_bucket_name` Terraform output. A fresh artifacts bucket has an empty catalog until this step.
-6. **Create an invite-only Cognito test user** (public self-signup is disabled):
+5. **Set the [GitHub repository variables](#github-actions-cicd-variables-oidc)**
+   using the state bucket and outputs from the first apply.
+6. **Push the runner image.** In GitHub Actions, run **Build Artifacts & Push
+   Runner** from `main`. Check that the **Build and push runner image to ECR**
+   step succeeded rather than being skipped. Copy the full commit SHA from
+   that run; the workflow publishes it as an image tag alongside `latest`.
+7. **Deploy the tested image and publish the site.** Run **Deploy Dev Stack
+   (Manual OIDC)** from `main` with `terraform_action=plan` and
+   `runner_image_tag` set to the SHA from step 6. Review the plan, then run the
+   workflow with `terraform_action=apply`, the same SHA, and `deploy_frontend`
+   enabled. Keep `main` on the image build's commit for these runs so the
+   Lambda and frontend code come from the same revision.
+8. **[Publish the catalog](../docs/problem-package.md#publish-to-the-private-catalog)**
+   using the `artifacts_bucket_name` Terraform output. A fresh artifacts
+   bucket is empty until this step.
+9. **Invite a Cognito test user and verify the deployment** (public self-signup
+   is disabled):
    ```sh
    POOL_ID="$(terraform -chdir=infra/environments/dev output -raw cognito_user_pool_id)"
    aws cognito-idp admin-create-user --user-pool-id "$POOL_ID" --username "student@example.edu"
    ```
-7. **Clean up between work sessions to save AWS credits** (interface VPC endpoints accrue ~$21.60/month in single-AZ mode while provisioned):
-   ```sh
-   terraform -chdir=infra/environments/dev destroy
-   ```
+   Open the URL from the `cloudfront_domain_name` Terraform output over HTTPS.
+   Sign in, open a problem, edit and reload a saved workspace, run visible
+   tests, and confirm that a hidden-test submission reaches a verdict and
+   appears in submission history.
+
+### Teardown
+
+Clean up between work sessions to save AWS credits (interface VPC endpoints
+accrue ~$21.60/month in single-AZ mode while provisioned):
+
+```sh
+terraform -chdir=infra/environments/dev destroy
+```
+
+Recreating the stack after teardown requires pushing the runner image and
+publishing the catalog again.
 
 ## Validation without AWS credentials
 
@@ -67,15 +106,15 @@ terraform -chdir=infra/environments/dev validate
 
 ## GitHub Actions CI/CD Variables (OIDC)
 
-Configure these GitHub **Repository Variables** (Settings → Secrets and variables → Actions → Variables) after bootstrapping and applying `infra/environments/dev` in Sean's AWS account (no long-lived AWS keys are stored in Secrets):
+Configure these GitHub **Repository Variables** (Settings → Secrets and variables → Actions → Variables) after the first apply. Read the Terraform outputs with `terraform -chdir=infra/environments/dev output -raw <output_name>`. The workflows use OIDC, so no AWS access keys are needed in GitHub.
 
 | Variable | Description | Source |
 | --- | --- | --- |
-| `AWS_REGION` | AWS deployment region (default `us-east-1`) | `us-east-1` |
+| `AWS_REGION` | AWS deployment region (default `us-east-1`) | Same as `aws_region` and the state bucket region |
 | `TF_STATE_BUCKET` | Private Terraform state S3 bucket | Printed by `bootstrap_state.sh` |
-| `AWS_ECR_ROLE_ARN` | OIDC role for push-to-main ECR image pushes | `terraform output -raw github_ecr_role_arn` |
-| `AWS_DEPLOY_ROLE_ARN` | OIDC role for manual `Deploy Dev Stack` workflow | `terraform output -raw github_deploy_role_arn` |
-| `ECR_REPOSITORY` | ECR repository name (`sudosolver-dev-runner`) | `sudosolver-dev-runner` |
+| `AWS_ECR_ROLE_ARN` | OIDC role for push-to-main ECR image pushes | `github_ecr_role_arn` output |
+| `AWS_DEPLOY_ROLE_ARN` | OIDC role for manual `Deploy Dev Stack` workflow | `github_deploy_role_arn` output |
+| `ECR_REPOSITORY` | ECR repository name, without the registry hostname | Last path segment of the `ecr_repository_url` output (`sudosolver-dev-runner` by default) |
 
 Workflows:
 - **PR Checks** (`.github/workflows/pr-checks.yml`): Runs frontend tests/build, Python `ruff`/`pytest`, Docker runner smoke check, and `terraform fmt`/`validate`.
