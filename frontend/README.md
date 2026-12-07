@@ -34,3 +34,11 @@ The toggle applies across file tabs and resets to off when the page reloads.
 Workspace edits autosave to the API after a short pause. Use **Save** to save
 immediately or retry a failed save. If another session saved a newer revision,
 **Reload workspace** discards local edits and loads the server copy.
+
+## Deployed sign-in
+
+The deployment workflow sets `VITE_COGNITO_REGION`, `VITE_COGNITO_CLIENT_ID`,
+and `VITE_API_BASE_URL` when building the site. Invited users sign in with
+their email and temporary password, then set a permanent password. The app
+keeps Cognito tokens in page memory and refreshes the access token during the
+session. Reloading the page requires signing in again.

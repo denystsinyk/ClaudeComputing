@@ -15,6 +15,66 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
+
+it('sets an invited user’s first password, refreshes the session, and signs out', async () => {
+  vi.stubEnv('VITE_COGNITO_REGION', 'us-east-1')
+  vi.stubEnv('VITE_COGNITO_CLIENT_ID', 'test-client')
+  const cognitoCalls: Array<{ action: string; body: unknown }> = []
+  const fetchMock = vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith('/api/problems')) return Response.json({ problems: [] })
+
+    expect(url).toBe('https://cognito-idp.us-east-1.amazonaws.com/')
+    const action = new Headers(options.headers).get('X-Amz-Target')?.split('.').at(-1) ?? ''
+    const body = JSON.parse(options.body as string)
+    cognitoCalls.push({ action, body })
+    if (action === 'RespondToAuthChallenge') {
+      return Response.json({
+        AuthenticationResult: { AccessToken: 'access-first', RefreshToken: 'refresh', ExpiresIn: 61 },
+      })
+    }
+    if (body.AuthFlow === 'REFRESH_TOKEN_AUTH') {
+      return Response.json({ AuthenticationResult: { AccessToken: 'access-next', ExpiresIn: 3600 } })
+    }
+    if (action === 'RevokeToken') return Response.json({})
+    return Response.json({
+      ChallengeName: 'NEW_PASSWORD_REQUIRED',
+      ChallengeParameters: { USER_ID_FOR_SRP: 'invited-user' },
+      Session: 'password-challenge',
+    })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  render(<App />)
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'invited@example.com' } })
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'temporary-password' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  fireEvent.change(await screen.findByLabelText('New password'), { target: { value: 'PermanentPassword1' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Set password' }))
+  await screen.findByRole('button', { name: 'Sign out' })
+  expect(cognitoCalls[1]).toEqual({
+    action: 'RespondToAuthChallenge',
+    body: {
+      ClientId: 'test-client',
+      ChallengeName: 'NEW_PASSWORD_REQUIRED',
+      ChallengeResponses: { USERNAME: 'invited-user', NEW_PASSWORD: 'PermanentPassword1' },
+      Session: 'password-challenge',
+    },
+  })
+  expect(fetchMock).toHaveBeenCalledWith('/api/problems', expect.objectContaining({
+    headers: { Authorization: 'Bearer access-first' },
+  }))
+  await waitFor(() => expect(cognitoCalls[2]?.body).toMatchObject({
+    AuthFlow: 'REFRESH_TOKEN_AUTH', AuthParameters: { REFRESH_TOKEN: 'refresh' },
+  }), { timeout: 2500 })
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh problems' }))
+  expect(fetchMock).toHaveBeenCalledWith('/api/problems', expect.objectContaining({
+    headers: { Authorization: 'Bearer access-next' },
+  }))
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+  expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+  expect(cognitoCalls.at(-1)).toEqual({ action: 'RevokeToken', body: { ClientId: 'test-client', Token: 'refresh' } })
 })
 
 it('saves the workspace and only sends the test draft when running tests', async () => {
