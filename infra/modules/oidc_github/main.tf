@@ -134,6 +134,13 @@ resource "aws_iam_role_policy" "deploy" {
           "arn:aws:iam::*:role/${var.name_prefix}-*",
           "arn:aws:iam::*:oidc-provider/token.actions.githubusercontent.com"
         ]
+      },
+      {
+        # Looking up an existing provider (create_oidc_provider = false) lists all OIDC
+        # providers, which IAM only authorizes on "*". This grants read access to the list.
+        Effect   = "Allow"
+        Action   = ["iam:ListOpenIDConnectProviders"]
+        Resource = "*"
       }
     ]
   })
