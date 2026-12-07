@@ -163,6 +163,38 @@ it('uses a red result background when a visible test fails', async () => {
   expect(screen.getByText('test_two · 12 ms')).toBeInTheDocument()
 })
 
+it('shows the verdict, pass count, and error for each past submission', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: string, options: RequestInit) => {
+    const path = input.replace('/api', '')
+    const method = options.method ?? 'GET'
+    const payloads: Record<string, object> = {
+      'GET /problems': { problems: [{ id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }] },
+      'GET /problems/task-store': { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python', instructions: 'Implement the store.', files: { 'task.py': 'old' }, visibleTests: {} },
+      'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
+      'GET /problems/task-store/submissions': {
+        submissions: [
+          { submissionId: 's-3', jobId: 'j-3', createdAt: '2026-01-03T00:00:00Z', status: 'FAILED', verdict: null, error: { code: 'runner_timeout' } },
+          { submissionId: 's-2', jobId: 'j-2', createdAt: '2026-01-02T00:00:00Z', status: 'COMPLETED', verdict: 'FAIL', summary: { passed: 3, failed: 1, errors: 1, skipped: 2, duration_ms: 40 } },
+          { submissionId: 's-1', jobId: 'j-1', createdAt: '2026-01-01T00:00:00Z', status: 'COMPLETED', verdict: 'PASS', summary: { passed: 5, failed: 0, errors: 0, skipped: 0, duration_ms: 35 } },
+        ],
+      },
+    }
+    return new Response(JSON.stringify(payloads[`${method} ${path}`]), { status: 200 })
+  }))
+
+  render(<App />)
+  fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Task Store/ }))
+
+  const history = within(await screen.findByRole('region', { name: 'Submission history' }))
+  const items = await history.findAllByRole('listitem')
+  expect(items).toHaveLength(3)
+  expect(items[0]).toHaveTextContent(/FAILED · runner_timeout$/)
+  expect(items[1]).toHaveTextContent(/COMPLETED · FAIL · 3\/5 tests passed$/)
+  expect(items[2]).toHaveTextContent(/COMPLETED · PASS · 5\/5 tests passed$/)
+})
+
 it('opens the sorted catalog first and lets learners return from a workspace', async () => {
   const cache = { id: 'cache', title: 'Cache', difficulty: 'medium', estimatedMinutes: 30, language: 'python' }
   const taskStore = { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }
