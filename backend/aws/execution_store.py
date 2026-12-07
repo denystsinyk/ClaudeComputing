@@ -16,6 +16,13 @@ from backend.jobs import ActiveJobError, ExecutionQueueFull
 GLOBAL_PK = "GLOBAL"
 ACTIVE_EXECUTIONS_SK = "ACTIVE_EXECUTIONS"
 QUEUED_EXECUTIONS_KEY = {"PK": GLOBAL_PK, "SK": "QUEUED_EXECUTIONS"}
+ACTIVE_JOB_SK = "ACTIVE_JOB"
+ACTIVE_STATUSES = frozenset({"QUEUED", "RUNNING"})
+
+
+def active_job_key(user_id: str) -> dict[str, str]:
+    """Per-user lock item that makes one-active-job-per-user atomic."""
+    return {"PK": f"USER#{user_id}", "SK": ACTIVE_JOB_SK}
 
 
 def utc_now_iso() -> str:
@@ -53,6 +60,10 @@ def _is_conditional_failure(exc: ClientError) -> bool:
 def _transaction_condition_failed(exc: ClientError, index: int) -> bool:
     reasons = exc.response.get("CancellationReasons") or []
     return index < len(reasons) and reasons[index].get("Code") == "ConditionalCheckFailed"
+
+
+class _ActiveJobLockHeld(Exception):
+    """The user's ACTIVE_JOB lock is held by another job."""
 
 
 class DynamoJobRepository:
@@ -103,9 +114,8 @@ class DynamoJobRepository:
             ScanIndexForward=False,
             Limit=10,
         )
-        if any(
-            item.get("status") in {"QUEUED", "RUNNING"} for item in recent.get("Items", [])
-        ):
+        # Fast path, and the only guard for jobs created before the ACTIVE_JOB lock existed.
+        if any(item.get("status") in ACTIVE_STATUSES for item in recent.get("Items", [])):
             raise ActiveJobError
 
         created_at = utc_now_iso()
@@ -129,6 +139,37 @@ class DynamoJobRepository:
             item["submissionId"] = submission_id
 
         try:
+            self._create_with_lock(item, stale_holder=None)
+        except _ActiveJobLockHeld:
+            # The lock can outlive its job if a release failed after the job finished.
+            # Take it over only when the recorded holder is no longer active.
+            holder = self._active_lock_holder(user_id)
+            if holder is not None and self._is_active(holder):
+                raise ActiveJobError from None
+            try:
+                self._create_with_lock(item, stale_holder=holder)
+            except _ActiveJobLockHeld:
+                raise ActiveJobError from None
+
+    def _create_with_lock(self, item: dict[str, Any], stale_holder: str | None) -> None:
+        lock_condition = "attribute_not_exists(jobId)"
+        lock_values: dict[str, Any] = {}
+        if stale_holder is not None:
+            lock_condition += " OR jobId = :stale"
+            lock_values[":stale"] = stale_holder
+        lock_put: dict[str, Any] = {
+            "TableName": self._table.name,
+            "Item": {
+                **active_job_key(item["userId"]),
+                "itemType": "ACTIVE_JOB",
+                "jobId": item["jobId"],
+                "acquiredAt": item["createdAt"],
+            },
+            "ConditionExpression": lock_condition,
+        }
+        if lock_values:
+            lock_put["ExpressionAttributeValues"] = lock_values
+        try:
             self._table.meta.client.transact_write_items(
                 TransactItems=[
                     {"Put": {
@@ -145,14 +186,40 @@ class DynamoJobRepository:
                         ),
                         "ExpressionAttributeValues": {":one": 1, ":limit": self._max_queued},
                     }},
+                    {"Put": lock_put},
                 ],
             )
         except ClientError as exc:
             if _transaction_condition_failed(exc, 0):
                 raise ValueError("job already exists") from exc
+            if _transaction_condition_failed(exc, 2):
+                raise _ActiveJobLockHeld from exc
             if _transaction_condition_failed(exc, 1):
                 raise ExecutionQueueFull from exc
             raise
+
+    def _active_lock_holder(self, user_id: str) -> str | None:
+        response = self._table.get_item(Key=active_job_key(user_id), ConsistentRead=True)
+        holder = (response.get("Item") or {}).get("jobId")
+        return holder if isinstance(holder, str) else None
+
+    def _is_active(self, job_id: str) -> bool:
+        job = self.get(job_id)
+        return job is not None and job["status"] in ACTIVE_STATUSES
+
+    def _release_active_lock(self, user_id: str, job_id: str) -> None:
+        """Clear the user's lock if this job still holds it. Best effort: a lock left
+        behind by a failed release is taken over by the next create once the job is done.
+        """
+        try:
+            self._table.update_item(
+                Key=active_job_key(user_id),
+                UpdateExpression="REMOVE jobId",
+                ConditionExpression="jobId = :job_id",
+                ExpressionAttributeValues={":job_id": job_id},
+            )
+        except ClientError:
+            pass
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         response = self._table.get_item(Key=self._key(job_id), ConsistentRead=True)
@@ -213,7 +280,7 @@ class DynamoJobRepository:
         if result.get("job_id") != job_id or status not in {"COMPLETED", "FAILED"}:
             raise ValueError("invalid terminal job result")
         try:
-            self._table.update_item(
+            response = self._table.update_item(
                 Key=self._key(job_id),
                 UpdateExpression=(
                     "SET #status = :terminal, #result = :result, finishedAt = :finished_at"
@@ -226,12 +293,16 @@ class DynamoJobRepository:
                     ":result": result,
                     ":finished_at": utc_now_iso(),
                 },
+                ReturnValues="ALL_NEW",
             )
-            return True
         except ClientError as exc:
             if _is_conditional_failure(exc):
                 return False
             raise
+        user_id = response.get("Attributes", {}).get("userId")
+        if isinstance(user_id, str):
+            self._release_active_lock(user_id, job_id)
+        return True
 
     def list_stale_running(self, cutoff_iso: str, limit: int = 25) -> list[dict[str, Any]]:
         return self._list_stale("RUNNING", "startedAt", cutoff_iso, limit)
