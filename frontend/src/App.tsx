@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import CognitoSignIn from './CognitoSignIn'
 import CodeEditor from './CodeEditor'
 import ReactMarkdown from 'react-markdown'
 import { api, ApiError, type Files, type Job, type Problem, type ProblemSummary, type Submission } from './api'
+import { configuredCognito, refreshSession, revokeSession, type CognitoConfig, type CognitoSession } from './cognito'
 
 const AUTOSAVE_DELAY_MS = 750
 
@@ -10,7 +12,7 @@ function errorMessage(error: unknown): string {
     return 'Workspace changed elsewhere. Reload it before saving again.'
   }
   if (error instanceof ApiError && error.status === 401) {
-    return 'Invalid or expired token. Check the token printed by the local API.'
+    return 'Your credentials are invalid or expired. Sign in again.'
   }
   return error instanceof Error ? error.message : 'Something went wrong.'
 }
@@ -34,8 +36,16 @@ function resultTone(job: Job | null): 'pass' | 'fail' | 'pending' {
 const USER_TEST_TAB = 'My tests'
 
 export default function App() {
+  const [config] = useState(configuredCognito)
+  const [connection, setConnection] = useState(0)
+  return <EditorSession key={connection} config={config} onSignOut={() => setConnection((current) => current + 1)} />
+}
+
+function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; onSignOut: () => void }) {
   const [tokenInput, setTokenInput] = useState('')
   const [token, setToken] = useState('')
+  const [session, setSession] = useState<CognitoSession>()
+  const [sessionError, setSessionError] = useState('')
   const [problems, setProblems] = useState<ProblemSummary[]>([])
   const [problem, setProblem] = useState<Problem | null>(null)
   const [files, setFiles] = useState<Files>({})
@@ -83,10 +93,7 @@ export default function App() {
     }
   }
 
-  async function connect(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const currentToken = tokenInput.trim()
-    if (!currentToken) return
+  async function connect(currentToken: string) {
     setBusy(true)
     setError('')
     setNotice('')
@@ -97,11 +104,51 @@ export default function App() {
       if (catalog.problems.length) {
         await loadProblem(currentToken, catalog.problems[0].id)
       }
+      return true
     } catch (cause) {
       setError(errorMessage(cause))
+      return false
     } finally {
       setBusy(false)
     }
+  }
+
+  async function connectLocal(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (tokenInput.trim()) await connect(tokenInput.trim())
+  }
+
+  async function connectCognito(nextSession: CognitoSession) {
+    if (await connect(nextSession.accessToken)) setSession(nextSession)
+  }
+
+  useEffect(() => {
+    if (!config || !session) return
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const refreshed = await refreshSession(config, session.refreshToken)
+        if (cancelled) return
+        setToken(refreshed.accessToken)
+        setSession(refreshed)
+      } catch {
+        if (!cancelled) setSessionError('Could not refresh your session. Sign out and sign in again.')
+      }
+    }, Math.max(1000, (session.expiresIn - 60) * 1000))
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [config, session])
+
+  function disconnect() {
+    if (!config) {
+      window.location.reload()
+      return
+    }
+    if (dirty && !window.confirm('Sign out and discard unsaved edits?')) return
+    if (session) void revokeSession(config, session.refreshToken).catch(() => {})
+    onSignOut()
   }
 
   async function refreshCatalog() {
@@ -223,14 +270,14 @@ export default function App() {
         <div>
           <h1>SudoSolver</h1>
         </div>
-        {token && <button type="button" className="text-button" onClick={() => window.location.reload()}>Disconnect</button>}
+        {token && <button type="button" className="text-button" onClick={disconnect} disabled={!!config && (busy || saving)}>{config ? 'Sign out' : 'Disconnect'}</button>}
       </header>
 
       {!token ? (
-        <main className="connect-panel">
+        config ? <CognitoSignIn config={config} onSignIn={connectCognito} connectionError={error} /> : <main className="connect-panel">
           <h2>Connect to the local API</h2>
           <p>Start <code>make api-local</code>, then paste the bearer token printed in its terminal.</p>
-          <form onSubmit={connect} className="connect-form">
+          <form onSubmit={connectLocal} className="connect-form">
             <label htmlFor="token">Local bearer token</label>
             <input id="token" type="password" autoComplete="off" value={tokenInput} onChange={(event) => setTokenInput(event.target.value)} />
             <button type="submit" disabled={busy || !tokenInput.trim()}>{busy ? 'Connecting…' : 'Connect'}</button>
@@ -290,6 +337,7 @@ export default function App() {
               </>
             ) : <p className="empty-state">Choose a problem to begin.</p>}
             {saveError && <p role="alert" className="error">{saveError}</p>}
+            {sessionError && <p role="alert" className="error">{sessionError}</p>}
             {error && <p role="alert" className="error">{error}</p>}
             {notice && <p role="status" className="notice">{notice}</p>}
             <div className="output-panel">
