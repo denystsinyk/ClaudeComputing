@@ -22,6 +22,17 @@ variable "execution_queue_arn" {
   type = string
 }
 
+variable "execution_queue_url" {
+  type        = string
+  description = "Execution queue URL; the dispatcher re-sends capacity-deferred jobs here with a delay."
+}
+
+variable "capacity_retry_delay_seconds" {
+  type        = number
+  default     = 20
+  description = "Delay before a job that found no free execution slot is retried."
+}
+
 variable "execution_dlq_arn" {
   type = string
 }

@@ -514,3 +514,95 @@ def test_denied_result_read_is_reported_as_a_storage_error(aws_env: dict[str, An
     job = jobs.get("job-denied")
     assert job["status"] == "FAILED"
     assert job["result"]["error"] == {"code": "result_store_error"}
+def _requeueing_dispatcher(aws_env: dict[str, Any], sqs_client: Any) -> DispatcherService:
+    config = DispatcherConfig(
+        table_name=TABLE_NAME,
+        artifacts_bucket=BUCKET_NAME,
+        ecs_cluster_arn="arn:aws:ecs:us-east-1:123456789012:cluster/sudosolver-dev",
+        task_definition_arn="arn:aws:ecs:us-east-1:123456789012:task-definition/runner:1",
+        subnet_ids=("subnet-111",),
+        security_group_id="sg-runner",
+        execution_queue_url=aws_env["queue_url"],
+        capacity_retry_delay_seconds=0,
+    )
+    return DispatcherService(
+        config,
+        aws_env["jobs"],
+        aws_env["lifecycle"],
+        aws_env["capacity"],
+        aws_env["s3"],
+        aws_env["ecs"],
+        sqs_client,
+    )
+
+
+def _receive_job_ids(aws_env: dict[str, Any]) -> list[str]:
+    response = aws_env["sqs"].receive_message(
+        QueueUrl=aws_env["queue_url"], MaxNumberOfMessages=10
+    )
+    return [json.loads(message["Body"])["jobId"] for message in response.get("Messages", [])]
+
+
+def test_capacity_deferral_requeues_instead_of_consuming_receives(
+    aws_env: dict[str, Any],
+) -> None:
+    jobs: DynamoJobRepository = aws_env["jobs"]
+    dispatcher = _requeueing_dispatcher(aws_env, aws_env["sqs"])
+    for index in (1, 2, 3):
+        jobs.create(f"job-wait-{index}", f"u-wait-{index}", "task-store", "run", None)
+
+    first = dispatcher.handle_sqs_event(
+        {
+            "Records": [
+                {"messageId": f"m{index}", "body": json.dumps({"jobId": f"job-wait-{index}"})}
+                for index in (1, 2, 3)
+            ]
+        }
+    )
+    assert first == {"batchItemFailures": []}
+    assert aws_env["capacity"].active_count() == 2
+
+    # The queue redrives after 3 receives; waiting longer than that must not fail the job.
+    for attempt in range(5):
+        assert _receive_job_ids(aws_env) == ["job-wait-3"]
+        deferred = dispatcher.handle_sqs_event(
+            {"Records": [{"messageId": f"retry-{attempt}", "body": '{"jobId":"job-wait-3"}'}]}
+        )
+        assert deferred == {"batchItemFailures": []}
+        assert jobs.get("job-wait-3")["status"] == "QUEUED"
+
+    aws_env["finalizer"].handle_event(_ecs_stopped_event("job-wait-1", exit_code=1))
+    assert _receive_job_ids(aws_env) == ["job-wait-3"]
+    started = dispatcher.handle_sqs_event(
+        {"Records": [{"messageId": "final", "body": '{"jobId":"job-wait-3"}'}]}
+    )
+    assert started == {"batchItemFailures": []}
+    assert jobs.get("job-wait-3")["status"] == "RUNNING"
+    assert aws_env["capacity"].active_count() == 2
+
+
+def test_capacity_deferral_falls_back_to_sqs_retry_when_requeue_fails(
+    aws_env: dict[str, Any],
+) -> None:
+    class FailingSqs:
+        def send_message(self, **_kwargs: Any) -> Any:
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "denied"}}, "SendMessage"
+            )
+
+    jobs: DynamoJobRepository = aws_env["jobs"]
+    dispatcher = _requeueing_dispatcher(aws_env, FailingSqs())
+    for index in (1, 2, 3):
+        jobs.create(f"job-fb-{index}", f"u-fb-{index}", "task-store", "run", None)
+
+    result = dispatcher.handle_sqs_event(
+        {
+            "Records": [
+                {"messageId": f"m{index}", "body": json.dumps({"jobId": f"job-fb-{index}"})}
+                for index in (1, 2, 3)
+            ]
+        }
+    )
+
+    assert result == {"batchItemFailures": [{"itemIdentifier": "m3"}]}
+    assert jobs.get("job-fb-3")["status"] == "QUEUED"
