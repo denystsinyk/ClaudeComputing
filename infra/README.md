@@ -115,6 +115,7 @@ Configure these GitHub **Repository Variables** (Settings → Secrets and variab
 | `AWS_ECR_ROLE_ARN` | OIDC role for push-to-main ECR image pushes | `github_ecr_role_arn` output |
 | `AWS_DEPLOY_ROLE_ARN` | OIDC role for manual `Deploy Dev Stack` workflow | `github_deploy_role_arn` output |
 | `ECR_REPOSITORY` | ECR repository name, without the registry hostname | Last path segment of the `ecr_repository_url` output (`sudosolver-dev-runner` by default) |
+| `CREATE_OIDC_PROVIDER` | Optional. Set to `false` if the account already had a GitHub OIDC provider (match `create_oidc_provider` in `terraform.tfvars`) | `true` when unset |
 | `BUDGET_ALERT_EMAIL` | Optional. Email for the monthly AWS cost budget alerts; leave unset to skip the budget | Same value as `budget_alert_email` in `terraform.tfvars` |
 
 Workflows:

@@ -18,6 +18,13 @@ variable "github_repo" {
   default = "denystsinyk/ClaudeComputing"
 }
 
+variable "github_oidc_subject_prefix" {
+  type = string
+  # This repo uses GitHub's immutable OIDC subjects. Read the value with
+  # `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` (sub_claim_prefix).
+  default = "repo:denystsinyk@183238860/ClaudeComputing@1437686715"
+}
+
 variable "create_oidc_provider" {
   type    = bool
   default = true

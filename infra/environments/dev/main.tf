@@ -79,10 +79,11 @@ module "api_auth" {
 module "oidc_github" {
   source = "../../modules/oidc_github"
 
-  name_prefix          = local.name_prefix
-  github_repo          = var.github_repo
-  create_oidc_provider = var.create_oidc_provider
-  ecr_repository_arn   = module.execution.ecr_repository_arn
+  name_prefix                = local.name_prefix
+  github_repo                = var.github_repo
+  github_oidc_subject_prefix = var.github_oidc_subject_prefix
+  create_oidc_provider       = var.create_oidc_provider
+  ecr_repository_arn         = module.execution.ecr_repository_arn
 }
 
 # RFC observability: notify the team before the course account overspends.

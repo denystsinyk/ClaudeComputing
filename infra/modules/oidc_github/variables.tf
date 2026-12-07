@@ -17,3 +17,9 @@ variable "create_oidc_provider" {
 variable "ecr_repository_arn" {
   type = string
 }
+
+variable "github_oidc_subject_prefix" {
+  type        = string
+  default     = ""
+  description = "Immutable OIDC subject prefix (repo:<owner>@<id>/<repo>@<id>), trusted alongside the legacy repo:<owner>/<repo> form. Empty trusts only the legacy form."
+}
