@@ -89,8 +89,11 @@ export const api = {
   workspace: (token: string, id: string) => request<Workspace>(token, `/problems/${encodeURIComponent(id)}/workspace`),
   save: (token: string, id: string, files: Files, revision: number) =>
     request<Workspace>(token, `/problems/${encodeURIComponent(id)}/workspace`, 'PUT', { files, revision }),
-  start: (token: string, id: string, mode: 'run' | 'submit', files: Files) =>
-    request<Pick<Job, 'jobId' | 'status' | 'submissionId'>>(token, `/problems/${encodeURIComponent(id)}/${mode}`, 'POST', { files }),
+  start: (token: string, id: string, mode: 'run' | 'submit', files: Files, userTests?: string) =>
+    request<Pick<Job, 'jobId' | 'status' | 'submissionId'>>(token, `/problems/${encodeURIComponent(id)}/${mode}`, 'POST', {
+      files,
+      ...(mode === 'run' && userTests?.trim() ? { userTests } : {}),
+    }),
   job: (token: string, id: string) => request<Job>(token, `/jobs/${encodeURIComponent(id)}`),
   submissions: (token: string, id: string) =>
     request<{ submissions: Submission[] }>(token, `/problems/${encodeURIComponent(id)}/submissions`),

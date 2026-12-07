@@ -31,6 +31,8 @@ function resultTone(job: Job | null): 'pass' | 'fail' | 'pending' {
   return 'pending'
 }
 
+const USER_TEST_TAB = 'My tests'
+
 export default function App() {
   const [tokenInput, setTokenInput] = useState('')
   const [token, setToken] = useState('')
@@ -38,6 +40,7 @@ export default function App() {
   const [problem, setProblem] = useState<Problem | null>(null)
   const [files, setFiles] = useState<Files>({})
   const [savedFiles, setSavedFiles] = useState<Files>({})
+  const [testDrafts, setTestDrafts] = useState<Record<string, string>>({})
   const [revision, setRevision] = useState(0)
   const [activeFile, setActiveFile] = useState('')
   const [submissions, setSubmissions] = useState<Submission[]>([])
@@ -52,6 +55,7 @@ export default function App() {
 
   const problemId = problem?.id
   const dirty = Object.keys(files).some((name) => files[name] !== savedFiles[name])
+  const editingTests = activeFile === USER_TEST_TAB
 
   async function loadProblem(currentToken: string, id: string) {
     setBusy(true)
@@ -166,7 +170,7 @@ export default function App() {
     setError('')
     setNotice('')
     try {
-      const accepted = await api.start(token, problem.id, mode, { ...files })
+      const accepted = await api.start(token, problem.id, mode, { ...files }, testDrafts[problem.id])
       setJob({ jobId: accepted.jobId, problemId: problem.id, mode, status: accepted.status, submissionId: accepted.submissionId })
       setPollingJobId(accepted.jobId)
     } catch (cause) {
@@ -266,11 +270,15 @@ export default function App() {
                   {Object.keys(files).map((name) => (
                     <button key={name} type="button" role="tab" aria-selected={activeFile === name} onClick={() => setActiveFile(name)}>{name}</button>
                   ))}
+                  <button type="button" role="tab" aria-selected={editingTests} onClick={() => setActiveFile(USER_TEST_TAB)}>{USER_TEST_TAB}</button>
                 </div>
+                {editingTests && <p className="test-draft-note">Write pytest functions named <code>test_*</code>. Run Tests includes this draft, which is kept until you reload the page.</p>}
                 <CodeEditor
-                  path={activeFile}
-                  value={files[activeFile]}
-                  onChange={(value) => setFiles((current) => ({ ...current, [activeFile]: value }))}
+                  path={editingTests ? `${problem.id}/My tests.py` : activeFile}
+                  value={editingTests ? testDrafts[problem.id] ?? '' : files[activeFile]}
+                  onChange={editingTests
+                    ? (value) => setTestDrafts((current) => ({ ...current, [problem.id]: value }))
+                    : (value) => setFiles((current) => ({ ...current, [activeFile]: value }))}
                 />
                 <div className="toolbar">
                   <span className="save-state" data-testid="save-state" aria-live="polite">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : `Saved · revision ${revision}`}</span>

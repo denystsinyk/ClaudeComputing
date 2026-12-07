@@ -17,7 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('loads a workspace, edits a file, saves it, and runs the current snapshot', async () => {
+it('saves the workspace and only sends the test draft when running tests', async () => {
   const calls: Array<{ path: string; method: string; body?: unknown }> = []
   const fetchMock = vi.fn(async (input: string, options: RequestInit) => {
     const path = input.replace('/api', '')
@@ -32,6 +32,7 @@ it('loads a workspace, edits a file, saves it, and runs the current snapshot', a
       'PUT /problems/task-store/workspace': { files: body?.files, revision: 1, updatedAt: '2026-01-01T00:00:00Z' },
       'POST /problems/task-store/run': { jobId: 'job-1', status: 'QUEUED' },
       'GET /jobs/job-1': { jobId: 'job-1', problemId: 'task-store', mode: 'run', status: 'COMPLETED', result: { verdict: 'PASS', summary: { passed: 1, failed: 0, errors: 0, skipped: 0, duration_ms: 1 }, tests: [{ name: 'test_store', status: 'PASSED' }] } },
+      'POST /problems/task-store/submit': { jobId: 'job-2', status: 'QUEUED' },
     }
     return new Response(JSON.stringify(payloads[`${method} ${path}`]), { status: 200 })
   })
@@ -51,12 +52,21 @@ it('loads a workspace, edits a file, saves it, and runs the current snapshot', a
 
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(screen.getByTestId('save-state')).toHaveTextContent('Saved · revision 1'))
+  fireEvent.click(screen.getByRole('tab', { name: 'My tests' }))
+  const userTests = 'def test_my_store():\n    assert True'
+  fireEvent.change(editor, { target: { value: userTests } })
+  expect(screen.getByTestId('save-state')).toHaveTextContent('Saved · revision 1')
+  fireEvent.click(screen.getByRole('tab', { name: 'task.py' }))
+  expect(editor).toHaveValue('new code')
+
   fireEvent.click(screen.getByRole('button', { name: 'Run Tests' }))
-  await waitFor(() => expect(calls).toContainEqual({ path: '/problems/task-store/run', method: 'POST', body: { files: { 'task.py': 'new code' } } }))
+  await waitFor(() => expect(calls).toContainEqual({ path: '/problems/task-store/run', method: 'POST', body: { files: { 'task.py': 'new code' }, userTests } }))
   await waitFor(() => expect(screen.getByTestId('job-result')).toHaveTextContent('PASS'), { timeout: 2500 })
   expect(screen.getByRole('region', { name: 'Latest job result' })).toHaveClass('result-section--pass')
   expect(screen.getByText('PASSED')).toHaveClass('status-pass')
   expect(calls).toContainEqual({ path: '/problems/task-store/workspace', method: 'PUT', body: { files: { 'task.py': 'new code' }, revision: 0 } })
+  fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(calls).toContainEqual({ path: '/problems/task-store/submit', method: 'POST', body: { files: { 'task.py': 'new code' } } }))
 })
 
 it('uses a red result background when a visible test fails', async () => {

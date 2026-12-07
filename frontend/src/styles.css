@@ -57,6 +57,7 @@ pre { overflow: auto; padding: 12px; border-radius: 6px; background: #0a1221; co
 .file-tabs { display: flex; gap: 2px; overflow-x: auto; min-height: 43px; border-bottom: 1px solid #25304a; background: #111a2c; }
 .file-tabs button { padding: 10px 16px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #aab9ce; }
 .file-tabs button[aria-selected="true"] { border-bottom-color: #7caeff; color: white; background: #1a2740; }
+.test-draft-note { margin: 0; padding: 8px 16px; color: #b9c7dc; font-size: .83rem; }
 .editor-frame { height: min(54vh, 580px); min-height: 300px; padding: 8px 0; background: #1e1e1e; }
 .editor-settings { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 8px 16px; background: #111a2c; color: #aab9ce; font-size: .8rem; }
 .vim-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }

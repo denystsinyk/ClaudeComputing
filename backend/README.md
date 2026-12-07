@@ -11,7 +11,7 @@ make api-smoke
 make api-local
 ```
 
-`api-smoke` runs and submits the task-store reference solution through Docker, checking both results. `api-local` builds the image and starts an HTTP server on `127.0.0.1:8080`. It prints a random local bearer token. Use that token in the `Authorization: Bearer <token>` header. The token maps to one server-side local identity; a request cannot choose its user ID.
+`api-smoke` runs the task-store reference solution with a user-written test, then checks the hidden-test submission, both through Docker. `api-local` builds the image and starts an HTTP server on `127.0.0.1:8080`. It prints a random local bearer token. Use that token in the `Authorization: Bearer <token>` header. The token maps to one server-side local identity; a request cannot choose its user ID.
 
 The default databases are `backend/.local/workspaces.sqlite3` and `backend/.local/submissions.sqlite3`. These are Git-ignored. Set `SUDOSOLVER_LOCAL_WORKSPACES_DB` or `SUDOSOLVER_LOCAL_DB` to use another path. Workspaces and submission history survive a server restart; unfinished submissions are marked `FAILED` with `local_restart`. Active jobs and the local token are in memory, so old job IDs cannot be polled after a restart. The catalog reads only `examples/`; older generated packages and their workspace and submission records remain on disk but are no longer available through the app.
 
@@ -29,13 +29,17 @@ The default databases are `backend/.local/workspaces.sqlite3` and `backend/.loca
 | GET | `/jobs/{id}` | Job status and, when finished, runner result; owner only. |
 | GET | `/problems/{id}/submissions` | The current user's submission verdict history; token required. |
 
-Run and submit requests use the same JSON body with exactly one `files` object. Its keys must exactly match the problem's editable file names:
+Run and submit requests require a `files` object. Its keys must exactly match the problem's editable file names:
 
 ```json
 {"files":{"task.py":"...Python source...","task_store.py":"...Python source..."}}
 ```
 
-Start with the `files` returned by `GET /problems/task-store`, edit them, then POST them to `/problems/task-store/run` or `/problems/task-store/submit`. Poll `/jobs/{jobId}` until its status is `COMPLETED` or `FAILED`. A failing assertion produces a completed job with `verdict: "FAIL"`; runner or dispatch errors produce a failed job. Run ZIPs contain visible tests; submit ZIPs contain hidden tests. Submit job results and submission history contain only a verdict and counts, never hidden-test names or failure text. The backend never returns reference files or the job ZIP to the client.
+`/run` also accepts an optional `userTests` string containing one Python test
+module (up to 64,000 UTF-8 bytes). The runner executes it alongside the visible
+tests and includes the same per-test results. `/submit` rejects `userTests`.
+
+Start with the `files` returned by `GET /problems/task-store`, edit them, then POST them to `/problems/task-store/run` or `/problems/task-store/submit`. Poll `/jobs/{jobId}` until its status is `COMPLETED` or `FAILED`. A failing assertion produces a completed job with `verdict: "FAIL"`; runner or dispatch errors produce a failed job. Submit ZIPs contain only hidden tests. Submit job results and submission history contain only a verdict and counts, never hidden-test names or failure text. The backend never returns reference files or the job ZIP to the client.
 
 Workspace responses have `files`, `revision`, and `updatedAt`. Before the first save, `GET` returns starter files with revision `0` and `updatedAt: null`. Save with the revision you last loaded:
 
