@@ -271,6 +271,14 @@ resource "aws_iam_role_policy" "finalizer" {
         Resource = "${var.artifacts_bucket_arn}/jobs/*/results.json"
       },
       {
+        # Lets S3 answer a missing results.json with 404 instead of 403, so the finalizer
+        # can classify a runner that died before writing output (OOM, crash) instead of
+        # reporting a storage error.
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = var.artifacts_bucket_arn
+      },
+      {
         Effect   = "Allow"
         Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
         Resource = var.execution_dlq_arn

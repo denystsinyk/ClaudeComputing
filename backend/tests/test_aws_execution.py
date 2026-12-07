@@ -6,6 +6,7 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from backend.aws.dispatcher import DispatcherConfig, DispatcherService, SqsDispatcher
@@ -454,3 +455,62 @@ def test_stale_cleanup_finds_jobs_beyond_first_scan_page(aws_env: dict[str, Any]
     assert finalizer.cleanup_stale_jobs() == 1
     assert capacity.active_count() == 0
     assert jobs.get("job-deep-stale")["status"] == "FAILED"
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "reason", "stop_code", "expected"),
+    [
+        (1, "", "EssentialContainerExited", "runner_failed"),
+        (137, "", "EssentialContainerExited", "runner_oom"),
+        (0, "", "UserInitiated", "missing_runner_result"),
+    ],
+)
+def test_missing_runner_result_is_classified_from_the_stopped_task(
+    aws_env: dict[str, Any], exit_code: int, reason: str, stop_code: str, expected: str
+) -> None:
+    # With s3:ListBucket on the artifacts bucket, a missing results.json is a 404, so the
+    # finalizer classifies the container exit instead of reporting a storage error.
+    jobs: DynamoJobRepository = aws_env["jobs"]
+    job_id = f"job-missing-{expected}"
+    jobs.create(job_id, "u-missing", "task-store", "run", None)
+    aws_env["dispatcher"].handle_sqs_event(
+        {"Records": [{"messageId": "m", "body": json.dumps({"jobId": job_id})}]}
+    )
+
+    aws_env["finalizer"].handle_event(
+        _ecs_stopped_event(job_id, exit_code=exit_code, reason=reason, stop_code=stop_code)
+    )
+
+    job = jobs.get(job_id)
+    assert job["status"] == "FAILED"
+    assert job["result"]["error"] == {"code": expected}
+    assert aws_env["capacity"].active_count() == 0
+
+
+def test_denied_result_read_is_reported_as_a_storage_error(aws_env: dict[str, Any]) -> None:
+    # Without s3:ListBucket, S3 answers a missing key with AccessDenied. That must not be
+    # mistaken for a runner crash, which is why the finalizer role needs ListBucket.
+    class DeniedS3:
+        def get_object(self, **_kwargs: Any) -> Any:
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "Access Denied"}}, "GetObject"
+            )
+
+    jobs: DynamoJobRepository = aws_env["jobs"]
+    jobs.create("job-denied", "u-denied", "task-store", "run", None)
+    aws_env["dispatcher"].handle_sqs_event(
+        {"Records": [{"messageId": "m", "body": json.dumps({"jobId": "job-denied"})}]}
+    )
+    finalizer = FinalizerService(
+        FinalizerConfig(table_name=TABLE_NAME, artifacts_bucket=BUCKET_NAME),
+        jobs,
+        aws_env["lifecycle"],
+        aws_env["capacity"],
+        DeniedS3(),
+    )
+
+    finalizer.handle_event(_ecs_stopped_event("job-denied", exit_code=1))
+
+    job = jobs.get("job-denied")
+    assert job["status"] == "FAILED"
+    assert job["result"]["error"] == {"code": "result_store_error"}
