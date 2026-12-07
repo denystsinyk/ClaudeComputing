@@ -7,10 +7,11 @@ interface CodeEditorProps {
   path: string
   value: string
   onChange: (value: string) => void
+  vimEnabled: boolean
+  onVimChange: (enabled: boolean) => void
 }
 
-export default function CodeEditor({ path, value, onChange }: CodeEditorProps) {
-  const [vimEnabled, setVimEnabled] = useState(false)
+export default function CodeEditor({ path, value, onChange, vimEnabled, onVimChange }: CodeEditorProps) {
   const [instance, setInstance] = useState<editor.IStandaloneCodeEditor | null>(null)
   const statusBar = useRef<HTMLDivElement>(null)
 
@@ -28,7 +29,7 @@ export default function CodeEditor({ path, value, onChange }: CodeEditorProps) {
     <>
       <div className="editor-settings">
         <label className="vim-toggle">
-          <input type="checkbox" checked={vimEnabled} onChange={(event) => setVimEnabled(event.target.checked)} />
+          <input type="checkbox" checked={vimEnabled} onChange={(event) => onVimChange(event.target.checked)} />
           Vim mode
         </label>
       </div>

@@ -36,9 +36,19 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 button:not(.text-button):not([role="tab"]) { min-height: 36px; padding: 7px 12px; border: 1px solid #497de1; border-radius: 6px; background: #3471dc; color: white; font-weight: 650; }
 button.secondary { border-color: #41516c !important; background: #25334e !important; }
 
+.catalog { width: min(1040px, 100%); margin: 0 auto; padding: 32px 24px; }
+.catalog-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; }
+.catalog-header h2 { margin: 0; font-size: 1.65rem; }
+.catalog-header p { margin: 8px 0 0; }
+.catalog-actions { display: flex; align-items: center; gap: 12px; }
+.catalog-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.catalog-list button.catalog-problem { display: flex; flex-direction: column; justify-content: center; gap: 6px; width: 100%; min-height: 84px; padding: 14px 16px; text-align: left; }
+.catalog-problem:not(:disabled):hover > :first-child { text-decoration: underline; }
+.catalog-problem .metadata { font-weight: 400; }
+
 .workspace { display: grid; grid-template-columns: minmax(280px, 31%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
 .problem-panel { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px; border-right: 1px solid #25304a; }
-.problem-panel select { display: block; width: 100%; margin-top: 7px; }
+.back-to-problems { padding: 0; }
 .metadata { color: #92a6c5; font-size: .85rem; text-transform: capitalize; }
 h2 { font-size: 1.05rem; }
 h3 { font-size: .9rem; }

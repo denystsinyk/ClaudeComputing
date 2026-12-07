@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from './App'
 import { api, ApiError, type ProblemSummary, type Workspace } from './api'
@@ -53,6 +53,7 @@ it('sets an invited user’s first password, refreshes the session, and signs ou
   fireEvent.change(await screen.findByLabelText('New password'), { target: { value: 'PermanentPassword1' } })
   fireEvent.click(screen.getByRole('button', { name: 'Set password' }))
   await screen.findByRole('button', { name: 'Sign out' })
+  expect(screen.getByText('No problems available.')).toBeInTheDocument()
   expect(cognitoCalls[1]).toEqual({
     action: 'RespondToAuthChallenge',
     body: {
@@ -72,6 +73,7 @@ it('sets an invited user’s first password, refreshes the session, and signs ou
   expect(fetchMock).toHaveBeenCalledWith('/api/problems', expect.objectContaining({
     headers: { Authorization: 'Bearer access-next' },
   }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh problems' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
   expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
   expect(cognitoCalls.at(-1)).toEqual({ action: 'RevokeToken', body: { ClientId: 'test-client', Token: 'refresh' } })
@@ -101,6 +103,7 @@ it('saves the workspace and only sends the test draft when running tests', async
   render(<App />)
   fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Task Store/ }))
 
   const editor = await screen.findByRole('textbox', { name: 'Code' })
   expect(screen.getByRole('heading', { name: 'Implement the store' })).toBeInTheDocument()
@@ -147,6 +150,7 @@ it('uses a red result background when a visible test fails', async () => {
   render(<App />)
   fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Task Store/ }))
   await screen.findByRole('textbox', { name: 'Code' })
   fireEvent.click(screen.getByRole('button', { name: 'Run Tests' }))
 
@@ -159,18 +163,20 @@ it('uses a red result background when a visible test fails', async () => {
   expect(screen.getByText('test_two · 12 ms')).toBeInTheDocument()
 })
 
-it('lets learners select a second catalog problem without provider settings', async () => {
-  const summary = { id: 'cache', title: 'Cache', difficulty: 'medium', estimatedMinutes: 30, language: 'python' }
-  const base = { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }
+it('opens the sorted catalog first and lets learners return from a workspace', async () => {
+  const cache = { id: 'cache', title: 'Cache', difficulty: 'medium', estimatedMinutes: 30, language: 'python' }
+  const taskStore = { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }
+  const inbox = { ...taskStore, id: 'inbox', title: 'Inbox' }
+  const planner = { ...taskStore, id: 'build-planner', title: 'Build Planner', difficulty: 'hard' }
   const fetchMock = vi.fn(async (input: string, options: RequestInit) => {
     const path = input.replace('/api', '')
     const method = options.method ?? 'GET'
     const payloads: Record<string, object> = {
-      'GET /problems': { problems: [base, summary] },
-      'GET /problems/task-store': { ...base, instructions: 'Starter', files: { 'task.py': 'old' }, visibleTests: {} },
+      'GET /problems': { problems: [planner, cache, taskStore, inbox] },
+      'GET /problems/task-store': { ...taskStore, instructions: 'Starter', files: { 'task.py': 'old' }, visibleTests: {} },
       'GET /problems/task-store/workspace': { files: { 'task.py': 'old' }, revision: 0, updatedAt: null },
       'GET /problems/task-store/submissions': { submissions: [] },
-      'GET /problems/cache': { ...summary, instructions: 'Build a cache', files: { 'cache.py': 'pass' }, visibleTests: {} },
+      'GET /problems/cache': { ...cache, instructions: 'Build a cache', files: { 'cache.py': 'pass' }, visibleTests: {} },
       'GET /problems/cache/workspace': { files: { 'cache.py': 'pass' }, revision: 0, updatedAt: null },
       'GET /problems/cache/submissions': { submissions: [] },
     }
@@ -180,11 +186,27 @@ it('lets learners select a second catalog problem without provider settings', as
   render(<App />)
   fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-  await screen.findByRole('textbox', { name: 'Code' })
-  expect(screen.queryByText('Generate a problem')).not.toBeInTheDocument()
-  fireEvent.change(screen.getByLabelText('Problem'), { target: { value: 'cache' } })
+  const catalog = await screen.findByRole('list', { name: 'Available problems' })
+  const problems = within(catalog)
+  const taskStoreButton = problems.getByRole('button', { name: /^Task Store/ })
+  expect(problems.getAllByRole('button')).toEqual([
+    problems.getByRole('button', { name: /^Inbox/ }),
+    taskStoreButton,
+    problems.getByRole('button', { name: /^Cache/ }),
+    problems.getByRole('button', { name: /^Build Planner/ }),
+  ])
+  expect(screen.queryByRole('textbox', { name: 'Code' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled()
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/problems'])
+
+  fireEvent.click(taskStoreButton)
+  expect(await screen.findByRole('textbox', { name: 'Code' })).toHaveValue('old')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Vim mode' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Back to problems' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Cache/ }))
   expect(await screen.findByText('Build a cache')).toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'Code' })).toHaveValue('pass')
+  expect(screen.getByRole('checkbox', { name: 'Vim mode' })).toBeChecked()
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     '/api/problems',
     '/api/problems/task-store',
@@ -207,6 +229,7 @@ async function openWorkspace() {
   render(<App />)
   fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Task Store/ }))
   const editor = await screen.findByRole('textbox', { name: 'Code' })
   vi.useFakeTimers()
   return { editor, workspace }
@@ -232,7 +255,7 @@ it('debounces autosave and saves newer edits with the returned revision', async 
   fireEvent.change(editor, { target: { value: 'latest' } })
   await act(() => vi.advanceTimersByTimeAsync(1000))
   expect(save).toHaveBeenCalledTimes(1)
-  expect(screen.getByLabelText('Problem')).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Back to problems' })).toBeDisabled()
   await act(async () => {
     completeFirstSave({ files: { 'task.py': 'second edit' }, revision: 1, updatedAt: null })
   })
@@ -241,7 +264,7 @@ it('debounces autosave and saves newer edits with the returned revision', async 
   await act(() => vi.advanceTimersByTimeAsync(750))
   expect(save).toHaveBeenNthCalledWith(2, 'secret', 'task-store', { 'task.py': 'latest' }, 1)
   expect(screen.getByTestId('save-state')).toHaveTextContent('Saved · revision 2')
-  expect(screen.getByLabelText('Problem')).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Back to problems' })).toBeEnabled()
 })
 
 it('keeps edits after a save conflict and resumes autosave after a reload', async () => {

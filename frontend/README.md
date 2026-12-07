@@ -18,7 +18,9 @@ npm run dev
 
 Open the URL printed by Vite and paste the local bearer token printed by `make api-local`. The token stays in page memory and is cleared on reload. The Vite dev server proxies `/api` to `http://127.0.0.1:8080`; set `VITE_API_BASE_URL` for another same-origin API base URL. Monaco and its editor worker are bundled locally. The token is sent as an Authorization header, never as a user ID.
 
-Choose an exercise from **Problem**. Use **Refresh problems** to pick up newly added catalog entries.
+After signing in or connecting to the local API, choose an exercise from the
+**Problems** page, sorted from easy to hard. Use **Back to problems** to return
+from the editor and **Refresh problems** to pick up new catalog entries.
 
 Use the **My tests** tab to write a pytest draft for the selected problem.
 **Run Tests** runs it alongside the provided tests. Drafts stay in the page
