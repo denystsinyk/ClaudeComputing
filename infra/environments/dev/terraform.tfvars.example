@@ -6,3 +6,6 @@ enable_vpc_endpoints  = true
 single_az_endpoints   = true
 runner_image_tag      = "latest"
 max_active_executions = 4
+# Optional monthly cost alerts (80% actual, 100% forecast). Empty skips the budget.
+budget_alert_email = ""
+monthly_budget_usd = 20

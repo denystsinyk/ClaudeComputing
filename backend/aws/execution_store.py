@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -16,6 +17,9 @@ from backend.jobs import ActiveJobError, ExecutionQueueFull
 GLOBAL_PK = "GLOBAL"
 ACTIVE_EXECUTIONS_SK = "ACTIVE_EXECUTIONS"
 QUEUED_EXECUTIONS_KEY = {"PK": GLOBAL_PK, "SK": "QUEUED_EXECUTIONS"}
+# DynamoDB TTL removes job items after this long. Job S3 artifacts expire after 7 days,
+# and submission history lives in separate items, so old jobs are no longer needed.
+JOB_RECORD_TTL_SECONDS = 30 * 24 * 60 * 60
 ACTIVE_JOB_SK = "ACTIVE_JOB"
 ACTIVE_STATUSES = frozenset({"QUEUED", "RUNNING"})
 
@@ -134,6 +138,7 @@ class DynamoJobRepository:
             "inputKey": job_input_key(job_id),
             "resultKey": job_result_key(job_id),
             "result": None,
+            "expiresAt": int(time.time()) + JOB_RECORD_TTL_SECONDS,
         }
         if submission_id is not None:
             item["submissionId"] = submission_id

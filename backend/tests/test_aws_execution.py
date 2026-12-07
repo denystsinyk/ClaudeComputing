@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -11,6 +12,7 @@ from moto import mock_aws
 
 from backend.aws.dispatcher import DispatcherConfig, DispatcherService, SqsDispatcher
 from backend.aws.execution_store import (
+    JOB_RECORD_TTL_SECONDS,
     DynamoJobRepository,
     DynamoSubmissionRepository,
     ExecutionCapacityGuard,
@@ -683,3 +685,11 @@ def test_stale_active_job_lock_is_taken_over_once_its_job_is_done(
     jobs.create("job-left-b", "leftover", "task-store", "run", None)
 
     assert table.get_item(Key=active_job_key("leftover"))["Item"]["jobId"] == "job-left-b"
+def test_job_items_expire_through_dynamodb_ttl(aws_env: dict[str, Any]) -> None:
+    before = int(time.time())
+    aws_env["jobs"].create("job-ttl", "u-ttl", "task-store", "run", None)
+
+    item = aws_env["table"].get_item(Key={"PK": "JOB#job-ttl", "SK": "META"})["Item"]
+
+    expires_at = int(item["expiresAt"])
+    assert before + JOB_RECORD_TTL_SECONDS <= expires_at <= time.time() + JOB_RECORD_TTL_SECONDS

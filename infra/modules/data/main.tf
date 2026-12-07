@@ -44,6 +44,12 @@ resource "aws_dynamodb_table" "sudosolver" {
     projection_type = "ALL"
   }
 
+  # Job items carry an expiresAt epoch; workspace, submission, and lock items do not.
+  ttl {
+    attribute_name = "expiresAt"
+    enabled        = true
+  }
+
   tags = {
     Name = var.dynamodb_table_name
   }
