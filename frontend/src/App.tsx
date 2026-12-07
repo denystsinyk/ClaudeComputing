@@ -313,7 +313,6 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
             </div>
             <div className="catalog-actions">
               <button type="button" className="text-button" onClick={refreshCatalog} disabled={busy}>Refresh problems</button>
-              <button type="button" disabled>Generate</button>
             </div>
           </div>
           {sessionError && <p role="alert" className="error">{sessionError}</p>}

@@ -196,7 +196,7 @@ it('opens the sorted catalog first and lets learners return from a workspace', a
     problems.getByRole('button', { name: /^Build Planner/ }),
   ])
   expect(screen.queryByRole('textbox', { name: 'Code' })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Generate' })).not.toBeInTheDocument()
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/problems'])
 
   fireEvent.click(taskStoreButton)
