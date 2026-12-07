@@ -1,4 +1,4 @@
-"""EventBridge Finalizer Lambda for ECS Fargate task completion and stale-job cleanup."""
+"""Finalize ECS executions and recover queued jobs from SQS or scheduled cleanup."""
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ class FinalizerConfig:
     container_name: str = "runner"
     max_active_executions: int = 4
     stale_job_seconds: int = 180
+    stale_queued_job_seconds: int = 600
 
     @classmethod
     def from_env(cls) -> FinalizerConfig:
@@ -39,6 +40,7 @@ class FinalizerConfig:
             container_name=os.environ.get("RUNNER_CONTAINER_NAME", "runner"),
             max_active_executions=int(os.environ.get("MAX_ACTIVE_EXECUTIONS", "4")),
             stale_job_seconds=int(os.environ.get("STALE_JOB_SECONDS", "180")),
+            stale_queued_job_seconds=int(os.environ.get("STALE_QUEUED_JOB_SECONDS", "600")),
         )
 
 
@@ -89,6 +91,8 @@ class FinalizerService:
         self._s3 = s3_client
 
     def handle_event(self, event: dict[str, Any]) -> dict[str, Any]:
+        if "Records" in event:
+            return self._handle_dead_letters(event["Records"])
         if (
             event.get("detail-type") == "Scheduled Event"
             or event.get("action") == "cleanup_stale_jobs"
@@ -154,6 +158,34 @@ class FinalizerService:
         )
         return {"status": "finalized", "jobId": job_id, "jobStatus": result["status"]}
 
+    def _recover_queued_job(self, job_id: str, code: str) -> bool:
+        recovered = self._lifecycle.fail_dispatch(job_id, code)
+        job = self._jobs.get(job_id)
+        if job and job["status"] in {"COMPLETED", "FAILED"}:
+            self._capacity.release(job_id)
+        return recovered
+
+    def _handle_dead_letters(self, records: list[dict[str, Any]]) -> dict[str, Any]:
+        failures = []
+        for record in records:
+            try:
+                job_id = json.loads(record.get("body", "{}")).get("jobId")
+            except (AttributeError, TypeError, ValueError):
+                job_id = None
+            if not isinstance(job_id, str) or not job_id:
+                log_event("finalizer", "recover_dead_letter", error_category="invalid_sqs_message")
+                continue
+            try:
+                recovered = self._recover_queued_job(job_id, "queue_delivery_failed")
+                log_event("finalizer", "recover_dead_letter", job_id=job_id, recovered=recovered)
+            except (ClientError, BotoCoreError):
+                log_event(
+                    "finalizer", "recover_dead_letter", job_id=job_id,
+                    error_category="queue_recovery_failed",
+                )
+                failures.append({"itemIdentifier": record["messageId"]})
+        return {"batchItemFailures": failures}
+
     def _load_or_synthesize_result(
         self, job_id: str, mode: str, detail: dict[str, Any]
     ) -> dict[str, Any]:
@@ -182,12 +214,15 @@ class FinalizerService:
         return parsed
 
     def cleanup_stale_jobs(self) -> int:
-        cutoff = (
-            datetime.now(timezone.utc) - timedelta(seconds=self._config.stale_job_seconds)
-        ).isoformat(timespec="milliseconds")
-        stale_jobs = self._jobs.list_stale_running(cutoff)
+        now = datetime.now(timezone.utc)
+        running_cutoff = (now - timedelta(seconds=self._config.stale_job_seconds)).isoformat(
+            timespec="milliseconds"
+        )
+        queued_cutoff = (now - timedelta(seconds=self._config.stale_queued_job_seconds)).isoformat(
+            timespec="milliseconds"
+        )
         cleaned = 0
-        for job in stale_jobs:
+        for job in self._jobs.list_stale_running(running_cutoff):
             job_id = job["jobId"]
             mode = job["mode"]
             if self._lifecycle.finish(job_id, failed_result(job_id, "execution_timeout", mode)):
@@ -200,6 +235,16 @@ class FinalizerService:
                 user_id=job["userId"],
                 error_category="execution_timeout",
             )
+        for job in self._jobs.list_stale_queued(queued_cutoff):
+            if self._recover_queued_job(job["jobId"], "queue_timeout"):
+                cleaned += 1
+                log_event(
+                    "finalizer",
+                    "cleanup_stale_job",
+                    job_id=job["jobId"],
+                    user_id=job["userId"],
+                    error_category="queue_timeout",
+                )
         return cleaned
 
 

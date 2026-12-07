@@ -22,6 +22,10 @@ variable "execution_queue_arn" {
   type = string
 }
 
+variable "execution_dlq_arn" {
+  type = string
+}
+
 variable "private_subnet_ids" {
   type = list(string)
 }
@@ -54,6 +58,11 @@ variable "max_active_executions" {
 variable "stale_job_seconds" {
   type    = number
   default = 180
+}
+
+variable "stale_queued_job_seconds" {
+  type    = number
+  default = 600
 }
 
 variable "enable_stale_job_cleanup" {

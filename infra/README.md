@@ -13,6 +13,11 @@ Terraform declarations for the `dev` AWS environment (`RFC.md` Target Architectu
 - `modules/oidc_github`: GitHub Actions OIDC provider and scoped `ecr-push` / `deploy` IAM roles (no long-lived AWS keys in GitHub secrets).
 - `environments/dev`: Root module wiring all components together.
 
+The API admits up to `max_queued_jobs` waiting jobs (default 32), independently
+of the running-task limit. A full queue returns `409 execution_queue_full`.
+The finalizer recovers jobs sent to the dead-letter queue and periodically fails
+queued jobs that have not started after 10 minutes so users can try again.
+
 ## Account migration note
 
 The target deployment account is **Sean Milliken's AWS account**. Placeholders (`sudosolver-tfstate-placeholder-acct`) are used in `backend.hcl.example`. Because account IDs are resolved dynamically via `aws_caller_identity`, migrating from a temporary test account to Sean's account only requires running `bootstrap_state.sh` in Sean's account and updating `backend.hcl` / GitHub repository variables.

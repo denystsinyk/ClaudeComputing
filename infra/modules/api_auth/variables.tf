@@ -26,6 +26,10 @@ variable "execution_queue_arn" {
   type = string
 }
 
+variable "max_queued_jobs" {
+  type = number
+}
+
 variable "cors_allow_origins" {
   type = list(string)
 }

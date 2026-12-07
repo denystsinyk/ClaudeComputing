@@ -16,6 +16,10 @@ class ActiveJobError(Exception):
     pass
 
 
+class ExecutionQueueFull(Exception):
+    pass
+
+
 class DockerRunError(Exception):
     def __init__(self, code: str) -> None:
         self.code = code

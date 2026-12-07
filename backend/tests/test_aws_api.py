@@ -194,6 +194,33 @@ def test_run_persists_job_uploads_input_and_enqueues(
     assert busy["statusCode"] == 409
 
 
+def test_full_queue_rejects_submit_before_storing_any_artifacts(aws: dict[str, Any]) -> None:
+    table, s3 = aws["table"], aws["s3"]
+    jobs = DynamoJobRepository(table, max_queued=1)
+    api = LambdaApi(
+        ApiConfig(TABLE_NAME, BUCKET_NAME, aws["queue_url"], POOL_ID, CLIENT_ID, REGION),
+        ApiAdapters(
+            lifecycle=JobLifecycle(jobs, DynamoSubmissionRepository(table, s3, BUCKET_NAME)),
+            dispatcher=SqsDispatcher(s3, aws["sqs"], BUCKET_NAME, aws["queue_url"]),
+            workspaces=S3WorkspaceRepository(table, s3, BUCKET_NAME),
+        ),
+        EXAMPLES,
+    )
+    jobs.create("queued", ALICE, "task-store")
+    event = http_event("POST", "/problems/task-store/submit", access_claims(BOB), {
+        "files": starter(api),
+    })
+
+    rejected = api.handle_event(event)
+    assert rejected["statusCode"] == 409
+    assert payload(rejected) == {"error": {"code": "execution_queue_full"}}
+    assert snapshot_keys(aws, "") == []
+
+    assert jobs.start("queued")
+    assert not jobs.start("queued")
+    assert api.handle_event(event)["statusCode"] == 202
+
+
 def test_submit_stores_private_snapshot_and_history(
     lambda_api: LambdaApi, aws: dict[str, Any]
 ) -> None:

@@ -9,8 +9,9 @@ terraform {
 }
 
 resource "aws_sqs_queue" "execution_dlq" {
-  name                      = "${var.name_prefix}-execution-dlq"
-  message_retention_seconds = 1209600
+  name                       = "${var.name_prefix}-execution-dlq"
+  message_retention_seconds  = 1209600
+  visibility_timeout_seconds = var.execution_visibility_timeout_seconds
 }
 
 resource "aws_sqs_queue" "execution" {

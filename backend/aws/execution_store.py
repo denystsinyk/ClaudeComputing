@@ -11,10 +11,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
-from backend.jobs import ActiveJobError
+from backend.jobs import ActiveJobError, ExecutionQueueFull
 
 GLOBAL_PK = "GLOBAL"
 ACTIVE_EXECUTIONS_SK = "ACTIVE_EXECUTIONS"
+QUEUED_EXECUTIONS_KEY = {"PK": GLOBAL_PK, "SK": "QUEUED_EXECUTIONS"}
 
 
 def utc_now_iso() -> str:
@@ -49,11 +50,19 @@ def _is_conditional_failure(exc: ClientError) -> bool:
     return code in {"ConditionalCheckFailedException", "TransactionCanceledException"}
 
 
+def _transaction_condition_failed(exc: ClientError, index: int) -> bool:
+    reasons = exc.response.get("CancellationReasons") or []
+    return index < len(reasons) and reasons[index].get("Code") == "ConditionalCheckFailed"
+
+
 class DynamoJobRepository:
     """Single-table DynamoDB repository implementing backend.ports.JobRepository."""
 
-    def __init__(self, table: Any) -> None:
+    def __init__(self, table: Any, max_queued: int = 32) -> None:
+        if max_queued < 1:
+            raise ValueError("max_queued must be at least 1")
         self._table = table
+        self._max_queued = max_queued
 
     @staticmethod
     def _key(job_id: str) -> dict[str, str]:
@@ -110,6 +119,7 @@ class DynamoJobRepository:
             "problemId": problem_id,
             "mode": mode,
             "status": "QUEUED",
+            "queueCounted": True,
             "createdAt": created_at,
             "inputKey": job_input_key(job_id),
             "resultKey": job_result_key(job_id),
@@ -119,13 +129,29 @@ class DynamoJobRepository:
             item["submissionId"] = submission_id
 
         try:
-            self._table.put_item(
-                Item=item,
-                ConditionExpression="attribute_not_exists(PK)",
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    {"Put": {
+                        "TableName": self._table.name,
+                        "Item": item,
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }},
+                    {"Update": {
+                        "TableName": self._table.name,
+                        "Key": QUEUED_EXECUTIONS_KEY,
+                        "UpdateExpression": "ADD queuedCount :one",
+                        "ConditionExpression": (
+                            "attribute_not_exists(queuedCount) OR queuedCount < :limit"
+                        ),
+                        "ExpressionAttributeValues": {":one": 1, ":limit": self._max_queued},
+                    }},
+                ],
             )
         except ClientError as exc:
-            if _is_conditional_failure(exc):
+            if _transaction_condition_failed(exc, 0):
                 raise ValueError("job already exists") from exc
+            if _transaction_condition_failed(exc, 1):
+                raise ExecutionQueueFull from exc
             raise
 
     def get(self, job_id: str) -> dict[str, Any] | None:
@@ -134,17 +160,47 @@ class DynamoJobRepository:
         return self._to_job_dict(item) if item else None
 
     def start(self, job_id: str) -> bool:
+        transition = {
+            "Key": self._key(job_id),
+            "UpdateExpression": "SET #status = :running, startedAt = :started_at",
+            "ExpressionAttributeNames": {"#status": "status"},
+            "ExpressionAttributeValues": {
+                ":queued": "QUEUED",
+                ":running": "RUNNING",
+                ":started_at": utc_now_iso(),
+            },
+        }
+        try:
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    {"Update": {
+                        **transition,
+                        "TableName": self._table.name,
+                        "ConditionExpression": "#status = :queued AND queueCounted = :counted",
+                        "ExpressionAttributeValues": {
+                            **transition["ExpressionAttributeValues"],
+                            ":counted": True,
+                        },
+                    }},
+                    {"Update": {
+                        "TableName": self._table.name,
+                        "Key": QUEUED_EXECUTIONS_KEY,
+                        "UpdateExpression": "ADD queuedCount :minus_one",
+                        "ConditionExpression": "queuedCount >= :one",
+                        "ExpressionAttributeValues": {":minus_one": -1, ":one": 1},
+                    }},
+                ],
+            )
+            return True
+        except ClientError as exc:
+            if not _transaction_condition_failed(exc, 0):
+                raise
+
+        # Jobs queued before the counter was introduced never reserved a queue slot.
         try:
             self._table.update_item(
-                Key=self._key(job_id),
-                UpdateExpression="SET #status = :running, startedAt = :started_at",
-                ConditionExpression="#status = :queued",
-                ExpressionAttributeNames={"#status": "status"},
-                ExpressionAttributeValues={
-                    ":queued": "QUEUED",
-                    ":running": "RUNNING",
-                    ":started_at": utc_now_iso(),
-                },
+                **transition,
+                ConditionExpression="#status = :queued AND attribute_not_exists(queueCounted)",
             )
             return True
         except ClientError as exc:
@@ -178,14 +234,21 @@ class DynamoJobRepository:
             raise
 
     def list_stale_running(self, cutoff_iso: str, limit: int = 25) -> list[dict[str, Any]]:
-        """Find RUNNING jobs whose startedAt precedes cutoff_iso for stuck-job cleanup."""
+        return self._list_stale("RUNNING", "startedAt", cutoff_iso, limit)
+
+    def list_stale_queued(self, cutoff_iso: str, limit: int = 25) -> list[dict[str, Any]]:
+        return self._list_stale("QUEUED", "createdAt", cutoff_iso, limit)
+
+    def _list_stale(
+        self, status: str, timestamp: str, cutoff_iso: str, limit: int
+    ) -> list[dict[str, Any]]:
         # Scan's Limit caps items *evaluated* before filtering, so page until enough
         # matches are found or the table is exhausted.
         scan_kwargs: dict[str, Any] = {
             "FilterExpression": (
                 Attr("itemType").eq("JOB")
-                & Attr("status").eq("RUNNING")
-                & Attr("startedAt").lt(cutoff_iso)
+                & Attr("status").eq(status)
+                & Attr(timestamp).lt(cutoff_iso)
             ),
         }
         stale: list[dict[str, Any]] = []
