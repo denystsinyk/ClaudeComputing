@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import CodeEditor from './CodeEditor'
@@ -34,7 +34,11 @@ beforeEach(() => {
 
 it('toggles Vim bindings, keeps them across file switches, and cleans up on unmount', () => {
   const onChange = vi.fn()
-  const view = render(<StrictMode><CodeEditor path="task.py" value="original" onChange={onChange} /></StrictMode>)
+  function EditorWithVimSetting({ path, value }: { path: string; value: string }) {
+    const [vimEnabled, setVimEnabled] = useState(false)
+    return <CodeEditor path={path} value={value} onChange={onChange} vimEnabled={vimEnabled} onVimChange={setVimEnabled} />
+  }
+  const view = render(<StrictMode><EditorWithVimSetting path="task.py" value="original" /></StrictMode>)
   expect(initVimMode).not.toHaveBeenCalled()
   const toggle = screen.getByRole('checkbox', { name: 'Vim mode' })
   const status = screen.getByLabelText('Vim status')
@@ -47,7 +51,7 @@ it('toggles Vim bindings, keeps them across file switches, and cleans up on unmo
   fireEvent.change(screen.getByRole('textbox', { name: 'Code' }), { target: { value: 'edited' } })
   expect(onChange).toHaveBeenCalledWith('edited')
 
-  view.rerender(<StrictMode><CodeEditor path="task_store.py" value="other file" onChange={onChange} /></StrictMode>)
+  view.rerender(<StrictMode><EditorWithVimSetting path="task_store.py" value="other file" /></StrictMode>)
   expect(toggle).toBeChecked()
   expect(initVimMode).toHaveBeenCalledTimes(1)
   expect(screen.getByRole('textbox', { name: 'Code' })).toHaveValue('other file')
