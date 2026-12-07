@@ -14,10 +14,10 @@ from backend.ports import DispatchError, Dispatcher, IdentityVerifier, Workspace
 from backend.problem_packages import (
     MAX_SOURCE_BYTES,
     PROBLEM_ID,
+    FileProblemCatalog,
     PackageError,
+    ProblemCatalog,
     ProblemPackage,
-    list_problems,
-    load_problem,
 )
 from backend.workspaces import MAX_REVISION, WorkspaceConflict
 
@@ -60,13 +60,13 @@ class TokenAuth:
 class Api:
     def __init__(
         self,
-        examples_root: Path,
+        catalog: Path | ProblemCatalog,
         auth: IdentityVerifier,
         lifecycle: JobLifecycle,
         dispatcher: Dispatcher,
         workspaces: WorkspaceRepository,
     ) -> None:
-        self.examples_root = examples_root
+        self.catalog = FileProblemCatalog(catalog) if isinstance(catalog, Path) else catalog
         self.auth = auth
         self.lifecycle = lifecycle
         self.jobs = lifecycle.jobs
@@ -92,7 +92,7 @@ class Api:
 
         if method == "GET" and path == "/problems":
             try:
-                packages = list_problems(self.examples_root)
+                packages = self.catalog.list()
             except (OSError, PackageError) as exc:
                 raise ApiError(500, "invalid_problem_package") from exc
             return Response(200, {"problems": [package.catalog_entry() for package in packages]})
@@ -192,11 +192,12 @@ class Api:
         if not PROBLEM_ID.fullmatch(problem_id):
             raise ApiError(404, "not_found")
         try:
-            if not (self.examples_root / problem_id).is_dir():
-                raise ApiError(404, "not_found")
-            return load_problem(self.examples_root, problem_id)
-        except PackageError as exc:
+            problem = self.catalog.get(problem_id)
+        except (OSError, PackageError) as exc:
             raise ApiError(500, "invalid_problem_package") from exc
+        if problem is None:
+            raise ApiError(404, "not_found")
+        return problem
 
     @staticmethod
     def _parse_json_body(body: bytes) -> dict:

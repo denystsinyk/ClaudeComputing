@@ -5,7 +5,7 @@ The local API supports the team-authored problem catalog, workspace, run, and su
 | Boundary | Local implementation | AWS replacement |
 | --- | --- | --- |
 | Identity verifier | `TokenAuth` maps a server-issued token to a user ID. | `AuthorizerClaimsIdentity` (`backend/aws/api.py`): API Gateway's Cognito JWT authorizer verifies the token; the Lambda re-checks `iss`, `token_use`, client, and `sub` from those claims and never reads a client-provided user ID. |
-| Problem catalog | `backend/problem_packages.py` loads versioned packages from `examples/`. | Currently the same `examples/` packages bundled into the Lambda zip. Later: load from private `problems/public/` storage with the same visible-only projection. |
+| Problem catalog | `backend/problem_packages.py` loads versioned packages from `examples/`. | `S3ProblemCatalog` loads validated archives from the private artifacts bucket with the same visible-only projection. |
 | Job repository | `JobStore` keeps guarded state in memory. | `DynamoJobRepository` (`backend/aws/execution_store.py`): conditional create/start/finish. |
 | Submission repository | `LocalSubmissionStore` stores private snapshots and summary history in SQLite. | `DynamoSubmissionRepository`: private S3 snapshots plus DynamoDB metadata/history. |
 | Workspace repository | `LocalWorkspaceStore` stores each user's latest files and revision in SQLite. | `S3WorkspaceRepository` (`backend/aws/workspace_store.py`): a uniquely keyed S3 snapshot per save plus a `USER#<sub>`/`WORKSPACE#<problemId>` pointer moved by a conditional revision update. |

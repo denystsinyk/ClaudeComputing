@@ -78,20 +78,19 @@ Example request: submitting a solution
 
 # Data Model
 
-**DynamoDB access patterns (first):** (1) load a user's profile; (2) list catalog problems; (3) read one catalog problem; (4) load/update a user's workspace; (5) retrieve/poll a job; (6) list submissions for a problem; (7) enforce global execution capacity.
+**DynamoDB access patterns (first):** Load a user's profile, load or update a workspace, retrieve a job, list submissions for a problem, and enforce global execution capacity. Catalog listings and individual packages come from the private artifacts bucket.
 
 We will use one DynamoDB table, `SudoSolver`, with `PK` and `SK` plus `GSI1PK` / `GSI1SK` for list queries:
 
 | **Item**                 | **PK**        | **SK**                                     | **Key fields / index**                                                                                             |
 | ------------------------ | ------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | User                     | USER#\<sub>   | PROFILE                                    | Cognito user ID, createdAt                                                                                         |
-| Problem                  | PROBLEM#\<id> | META                                       | difficulty, S3 key; GSI1: `CATALOG`, ordered by creation time |
 | Workspace                | USER#\<sub>   | WORKSPACE#\<problemId>                     | Latest S3 snapshot key, updatedAt                                                                                  |
 | Job                      | JOB#\<id>     | META                                       | userId, problemId, type, status, timestamps, result key; GSI1 for user's job history                               |
 | Submission               | USER#\<sub>   | SUBMISSION#\<problemId>#\<timestamp>#\<id> | Immutable S3 snapshot key, verdict, pass count                                                                     |
 | Global execution counter | GLOBAL        | ACTIVE_EXECUTIONS                          | Bounded active Fargate executions, updated atomically |
 
-**S3 layout:** A private frontend bucket contains `index.html` and `assets/*` (readable only through CloudFront Origin Access Control). A separate private artifacts bucket contains `problems/public/<id>/...`, `workspaces/<sub>/<problemId>/rev-<n>-<id>.zip` (the current snapshot is chosen by the DynamoDB workspace item's conditional revision update), `jobs/<jobId>/input.zip`, `jobs/<jobId>/results.json`, and `submissions/<sub>/<problemId>/<submissionId>.zip`. Problem packages distinguish starter files, visible tests, hidden tests, and reference solutions. The browser never receives hidden test files or reference solutions. The API authorizes each artifact access; execution runners use short-lived presigned URLs for specific job objects.
+**S3 layout:** A private frontend bucket contains `index.html` and `assets/*` (readable only through CloudFront Origin Access Control). A separate private artifacts bucket contains `problems/public/<id>/package.zip`, `workspaces/<sub>/<problemId>/rev-<n>-<id>.zip` (the current snapshot is chosen by the DynamoDB workspace item's conditional revision update), `jobs/<jobId>/input.zip`, `jobs/<jobId>/results.json`, and `submissions/<sub>/<problemId>/<submissionId>.zip`. Problem packages distinguish starter files, visible tests, hidden tests, and reference solutions. The browser never receives hidden test files or reference solutions. The API authorizes each artifact access; execution runners use short-lived presigned URLs for specific job objects.
 
 
 
@@ -115,7 +114,7 @@ Expected errors: 400 for malformed files, 401 for missing/invalid tokens, 404 fo
 
 ## Problem authoring
 
-Team members add packages under `examples/<id>/` using the [versioned package format](docs/problem-package.md). Before adding a problem, run `make validate-problem PROBLEM=<id>` to confirm the starter fails at least one test without test errors and the reference passes both test sets. The package format and runner check can also be reused if learner-driven generation returns.
+Team members add packages under `examples/<id>/` using the [versioned package format](docs/problem-package.md). Before adding a problem, run `make validate-problem PROBLEM=<id>` to confirm the starter fails at least one test without test errors and the reference passes both test sets. The [catalog publisher](docs/problem-package.md#publish-to-the-private-catalog) runs this validation before uploading each package to private S3. Publishing does not require an API redeploy.
 
 # Infrastructure as Code
 

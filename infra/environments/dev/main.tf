@@ -69,7 +69,7 @@ module "api_auth" {
     "https://${module.frontend.cloudfront_domain_name}",
     "http://127.0.0.1:5173",
   ]
-  # The API Lambda shares the packaged backend zip (backend/ + examples/) when present.
+  # The API Lambda shares the packaged backend zip; the catalog lives in private S3.
   api_lambda_zip_path = var.api_lambda_zip_path != null ? var.api_lambda_zip_path : local.exec_zip
 }
 

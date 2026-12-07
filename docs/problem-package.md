@@ -1,6 +1,6 @@
 # Problem package v1
 
-Each team-authored problem lives in `examples/<id>/`. Start from `examples/task-store/` and set the manifest `id` to match the new directory name. The API discovers packages from this directory; adding a problem does not require an API or UI change. The `manifest.json` at the package root has a `schema_version` so later package changes can be handled explicitly.
+Each team-authored problem lives in `examples/<id>/`. Start from `examples/task-store/` and set the manifest `id` to match the new directory name. The local API discovers packages from this directory; the deployed API reads published copies from private S3. The `manifest.json` at the package root has a `schema_version` so later package changes can be handled explicitly.
 
 | Manifest field | Meaning |
 | --- | --- |
@@ -16,3 +16,25 @@ The manifest is **server-side metadata**. The API constructs a client response f
 ## Verify a package
 
 Run `make validate-problem PROBLEM=task-store` from the repo root with Docker running, replacing `task-store` with the new problem ID. The check runs starter and reference sources separately against both visible and hidden tests. The starter must fail at least one test without test errors; the reference must pass every test. The command exits nonzero for a broken package or an unavailable runner. Private reference files are used only for validation, never for learner jobs.
+
+## Publish to the private catalog
+
+Preview the package key and archive size locally without AWS credentials:
+
+```sh
+uv run python -m backend.publish_catalog task-store
+```
+
+After the artifacts bucket exists, an authorized publisher can run:
+
+```sh
+make runner-build
+uv run python -m backend.publish_catalog task-store --apply --bucket YOUR_PRIVATE_ARTIFACTS_BUCKET
+```
+
+`--apply` runs the Docker validation before uploading any requested packages.
+Each problem is written to `problems/public/<id>/package.zip` in one upload.
+The bucket and ZIP are private, including under `problems/public/`. Publishing
+or replacing a problem does not require redeploying the Lambda.
+Keep the same starter filenames when replacing a problem so saved workspaces
+remain compatible. Publish a new ID if the editable file set changes.

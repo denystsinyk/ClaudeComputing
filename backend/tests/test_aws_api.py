@@ -15,6 +15,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from backend.aws import api as aws_api
 from backend.aws.api import ApiAdapters, ApiConfig, AuthorizerClaimsIdentity, LambdaApi
 from backend.aws.dispatcher import SqsDispatcher
 from backend.aws.execution_store import (
@@ -23,12 +24,15 @@ from backend.aws.execution_store import (
     job_input_key,
     submission_snapshot_key,
 )
+from backend.aws.problem_catalog import problem_key
 from backend.aws.workspace_store import (
     MAX_SNAPSHOT_BYTES,
     S3WorkspaceRepository,
     WorkspaceStoreError,
 )
 from backend.execution import JobLifecycle
+from backend.problem_archive import build_problem_zip
+from backend.problem_packages import load_problem
 from backend.tests.aws_helpers import BUCKET_NAME, REGION, TABLE_NAME, create_table
 from backend.workspaces import LocalWorkspaceStore, WorkspaceConflict
 
@@ -159,6 +163,52 @@ def test_health_is_public_and_other_routes_require_valid_claims(lambda_api: Lamb
     catalog = lambda_api.handle_event(http_event("GET", "/problems", access_claims()))
     assert catalog["statusCode"] == 200
     assert "task-store" in {problem["id"] for problem in payload(catalog)["problems"]}
+
+
+def test_lambda_reads_only_published_catalog_and_keeps_private_tests_out_of_the_browser(
+    aws: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key, value in {
+        "SUDOSOLVER_TABLE_NAME": TABLE_NAME,
+        "SUDOSOLVER_ARTIFACTS_BUCKET": BUCKET_NAME,
+        "EXECUTION_QUEUE_URL": aws["queue_url"],
+        "COGNITO_USER_POOL_ID": POOL_ID,
+        "COGNITO_CLIENT_ID": CLIENT_ID,
+        "AWS_REGION": REGION,
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(aws_api, "_service", None)
+
+    def invoke(method: str, path: str, claims: dict[str, str], body: object = None) -> dict:
+        return aws_api.lambda_handler(http_event(method, path, claims, body), None)
+
+    assert payload(invoke("GET", "/problems", access_claims())) == {"problems": []}
+    path = "/problems/task-store"
+    assert invoke("GET", path, access_claims())["statusCode"] == 404
+
+    package = load_problem(EXAMPLES, "task-store")
+    aws["s3"].put_object(
+        Bucket=BUCKET_NAME, Key=problem_key(package.id), Body=build_problem_zip(package)
+    )
+    assert payload(invoke("GET", "/problems", access_claims())) == {
+        "problems": [package.catalog_entry()],
+    }
+    detail = payload(invoke("GET", path, access_claims()))
+    assert detail == package.public_detail()
+    assert "hidden_cases" not in json.dumps(detail)
+    assert "reference" not in json.dumps(detail)
+
+    for mode, user, expected in [
+        ("run", ALICE, set(package.visible_tests)),
+        ("submit", BOB, set(package.hidden_tests)),
+    ]:
+        response = invoke("POST", f"{path}/{mode}", access_claims(user), {"files": detail["files"]})
+        assert response["statusCode"] == 202
+        data = aws["s3"].get_object(
+            Bucket=BUCKET_NAME, Key=job_input_key(payload(response)["jobId"]),
+        )["Body"].read()
+        with ZipFile(io.BytesIO(data)) as archive:
+            assert {name for name in archive.namelist() if name.startswith("tests/")} == expected
 
 
 # --- Run / submit / jobs ------------------------------------------------------------------

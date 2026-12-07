@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package backend/ and the examples/ catalog for AWS Lambda deployment
+# Package backend/ for AWS Lambda deployment. Catalog packages are published separately.
 # (preserving the `backend/` package prefix). One zip serves the API, Dispatcher, and Finalizer.
 set -euo pipefail
 
@@ -12,7 +12,6 @@ rm -rf "${STAGING_DIR}" "${OUTPUT_ZIP}"
 mkdir -p "${STAGING_DIR}/backend"
 
 cp -R "${REPO_ROOT}/backend/"* "${STAGING_DIR}/backend/"
-cp -R "${REPO_ROOT}/examples" "${STAGING_DIR}/examples"
 rm -rf \
   "${STAGING_DIR}/backend/.local" \
   "${STAGING_DIR}/backend/tests" \
