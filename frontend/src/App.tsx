@@ -24,6 +24,17 @@ function countSummary(job: Job): string | null {
   return `${summary.passed} passed · ${summary.failed} failed · ${summary.errors} errors · ${summary.skipped} skipped`
 }
 
+function submissionDetails(item: Submission): string {
+  const parts = [new Date(item.createdAt).toLocaleString(), item.status]
+  if (item.verdict) parts.push(item.verdict)
+  if (item.summary) {
+    const ran = item.summary.passed + item.summary.failed + item.summary.errors
+    parts.push(`${item.summary.passed}/${ran} tests passed`)
+  }
+  if (item.error) parts.push(item.error.code)
+  return parts.join(' · ')
+}
+
 function resultTone(job: Job | null): 'pass' | 'fail' | 'pending' {
   if (!job) return 'pending'
   const tests = job.result?.tests ?? []
@@ -408,7 +419,7 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
                 {submissions.length ? (
                   <ul className="history">
                     {submissions.map((item) => (
-                      <li key={item.submissionId}>{new Date(item.createdAt).toLocaleString()} · {item.status}{item.verdict ? ` · ${item.verdict}` : ''}</li>
+                      <li key={item.submissionId}>{submissionDetails(item)}</li>
                     ))}
                   </ul>
                 ) : <p className="muted">No submissions yet.</p>}
