@@ -14,13 +14,14 @@ from backend.aws.execution_store import (
     DynamoJobRepository,
     DynamoSubmissionRepository,
     ExecutionCapacityGuard,
+    active_job_key,
     job_input_key,
     job_result_key,
     submission_snapshot_key,
 )
 from backend.aws.finalizer import FinalizerConfig, FinalizerService
 from backend.execution import JobLifecycle
-from backend.jobs import ActiveJobError
+from backend.jobs import ActiveJobError, failed_result
 from backend.tests.aws_helpers import BUCKET_NAME, REGION, TABLE_NAME, create_table
 
 
@@ -606,3 +607,79 @@ def test_capacity_deferral_falls_back_to_sqs_retry_when_requeue_fails(
 
     assert result == {"batchItemFailures": [{"itemIdentifier": "m3"}]}
     assert jobs.get("job-fb-3")["status"] == "QUEUED"
+class _StaleIndexTable:
+    """Wraps a moto table so GSI queries return nothing, like a lagging index."""
+
+    def __init__(self, table: Any) -> None:
+        self._table = table
+
+    def query(self, **_kwargs: Any) -> dict[str, Any]:
+        return {"Items": []}
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._table, name)
+
+
+def test_active_job_lock_blocks_a_second_job_when_the_index_lags(
+    aws_env: dict[str, Any],
+) -> None:
+    # Two concurrent requests can both pass the GSI pre-check; the lock item must still
+    # let only one of them create a job.
+    jobs = DynamoJobRepository(_StaleIndexTable(aws_env["table"]))
+    jobs.create("job-race-a", "racer", "task-store", "run", None)
+
+    with pytest.raises(ActiveJobError):
+        jobs.create("job-race-b", "racer", "task-store", "run", None)
+    assert jobs.get("job-race-b") is None
+    lock = aws_env["table"].get_item(Key=active_job_key("racer"))["Item"]
+    assert lock["jobId"] == "job-race-a"
+
+
+def test_active_job_lock_is_released_when_the_job_finishes(aws_env: dict[str, Any]) -> None:
+    jobs = DynamoJobRepository(_StaleIndexTable(aws_env["table"]))
+    jobs.create("job-done-a", "finisher", "task-store", "run", None)
+    assert jobs.start("job-done-a")
+    assert jobs.finish("job-done-a", failed_result("job-done-a", "runner_failed", "run"))
+
+    lock = aws_env["table"].get_item(Key=active_job_key("finisher"))["Item"]
+    assert "jobId" not in lock
+    jobs.create("job-done-b", "finisher", "task-store", "run", None)
+    assert jobs.get("job-done-b")["status"] == "QUEUED"
+
+
+def test_active_job_lock_is_released_when_a_queued_job_is_recovered(
+    aws_env: dict[str, Any],
+) -> None:
+    jobs: DynamoJobRepository = aws_env["jobs"]
+    jobs.create("job-dlq-a", "recovered", "task-store", "run", None)
+    aws_env["finalizer"].handle_event(
+        {
+            "Records": [
+                {
+                    "messageId": "dlq-1",
+                    "eventSource": "aws:sqs",
+                    "body": json.dumps({"jobId": "job-dlq-a"}),
+                }
+            ]
+        }
+    )
+    assert jobs.get("job-dlq-a")["status"] == "FAILED"
+
+    jobs.create("job-dlq-b", "recovered", "task-store", "run", None)
+    assert jobs.get("job-dlq-b")["status"] == "QUEUED"
+
+
+def test_stale_active_job_lock_is_taken_over_once_its_job_is_done(
+    aws_env: dict[str, Any],
+) -> None:
+    table = aws_env["table"]
+    jobs = DynamoJobRepository(_StaleIndexTable(table))
+    jobs.create("job-left-a", "leftover", "task-store", "run", None)
+    assert jobs.start("job-left-a")
+    assert jobs.finish("job-left-a", failed_result("job-left-a", "runner_failed", "run"))
+    # Simulate a release that failed after the job reached a terminal state.
+    table.put_item(Item={**active_job_key("leftover"), "jobId": "job-left-a"})
+
+    jobs.create("job-left-b", "leftover", "task-store", "run", None)
+
+    assert table.get_item(Key=active_job_key("leftover"))["Item"]["jobId"] == "job-left-b"
