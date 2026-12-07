@@ -46,7 +46,7 @@ The browser polls `GET /jobs/{id}` for asynchronous generation and execution res
 
 ## Data and problem packages
 
-- **DynamoDB:** users, problem metadata/ownership, workspace pointers, jobs, and submission history.
+- **DynamoDB:** users, workspace pointers, jobs, and submission history.
 - **Private artifacts S3 bucket:** problem packages, workspace snapshots, job inputs/results, and immutable submissions.
 - **Cognito:** invite-only accounts and verified user identity.
 

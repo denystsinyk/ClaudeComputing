@@ -17,11 +17,12 @@ from backend.api import Api, Response
 from backend.aws.dispatcher import SqsDispatcher
 from backend.aws.execution_store import DynamoJobRepository, DynamoSubmissionRepository
 from backend.aws.logging_utils import log_event
+from backend.aws.problem_catalog import S3ProblemCatalog
 from backend.aws.workspace_store import S3WorkspaceRepository
 from backend.execution import JobLifecycle
 from backend.ports import Dispatcher, WorkspaceRepository
+from backend.problem_packages import ProblemCatalog
 
-EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
 # Not valid UTF-8, so routes that parse a body reject it as invalid_json after auth.
 UNDECODABLE_BODY = bytes([0xFF])
 COGNITO_SUB = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,127}\Z")
@@ -100,11 +101,11 @@ class LambdaApi:
     """Converts HTTP API events to `Api.handle` calls with a per-request verified identity."""
 
     def __init__(
-        self, config: ApiConfig, adapters: ApiAdapters, examples_root: Path = EXAMPLES_ROOT
+        self, config: ApiConfig, adapters: ApiAdapters, catalog: Path | ProblemCatalog
     ) -> None:
         self._config = config
         self._adapters = adapters
-        self._examples_root = examples_root
+        self._catalog = catalog
 
     def handle_event(self, event: dict[str, Any]) -> dict[str, Any]:
         context = event.get("requestContext") or {}
@@ -116,7 +117,7 @@ class LambdaApi:
 
         claims = ((context.get("authorizer") or {}).get("jwt") or {}).get("claims")
         api = Api(
-            self._examples_root,
+            self._catalog,
             AuthorizerClaimsIdentity(claims, self._config.client_id, self._config.issuer),
             self._adapters.lifecycle,
             self._adapters.dispatcher,
@@ -184,5 +185,6 @@ def lambda_handler(event: dict[str, Any], _context: object) -> dict[str, Any]:
     global _service
     if _service is None:
         config = ApiConfig.from_env()
-        _service = LambdaApi(config, build_adapters(config))
+        catalog = S3ProblemCatalog(boto3.client("s3"), config.artifacts_bucket)
+        _service = LambdaApi(config, build_adapters(config), catalog)
     return _service.handle_event(event)

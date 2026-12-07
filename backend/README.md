@@ -61,7 +61,8 @@ The local API checks bearer tokens and scopes workspaces, jobs, and submissions 
 | `JobRepository` / `SubmissionRepository` | `DynamoJobRepository` / `DynamoSubmissionRepository` (`execution_store.py`) |
 | `Dispatcher` | `SqsDispatcher` (`dispatcher.py`) |
 | `WorkspaceRepository` | `S3WorkspaceRepository` (`workspace_store.py`) |
+| `ProblemCatalog` | `S3ProblemCatalog` (`problem_catalog.py`) |
 
-Environment: `SUDOSOLVER_TABLE_NAME`, `SUDOSOLVER_ARTIFACTS_BUCKET`, `EXECUTION_QUEUE_URL`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, and `AWS_REGION` (set by Lambda). Terraform in `infra/modules/api_auth` provides all of them. The catalog is the `examples/` directory bundled by `infra/scripts/package_lambdas.sh`.
+Environment: `SUDOSOLVER_TABLE_NAME`, `SUDOSOLVER_ARTIFACTS_BUCKET`, `EXECUTION_QUEUE_URL`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, and `AWS_REGION` (set by Lambda). Terraform in `infra/modules/api_auth` provides all of them. The AWS API reads catalog packages from the private artifacts bucket; see [publishing a problem](../docs/problem-package.md#publish-to-the-private-catalog).
 
 The tests in `backend/tests/test_aws_api.py` use moto, so they need no AWS credentials. The workspace compare-and-swap contract runs against both the SQLite and the AWS repository.
