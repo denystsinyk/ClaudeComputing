@@ -177,6 +177,12 @@ resource "aws_iam_role_policy" "dispatcher" {
         Resource = var.execution_queue_arn
       },
       {
+        # Re-send capacity-deferred jobs with a delay instead of consuming SQS receives.
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = var.execution_queue_arn
+      },
+      {
         Effect = "Allow"
         Action = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query"]
         Resource = [
@@ -215,15 +221,17 @@ resource "aws_lambda_function" "dispatcher" {
 
   environment {
     variables = {
-      SUDOSOLVER_TABLE_NAME       = var.dynamodb_table_name
-      SUDOSOLVER_ARTIFACTS_BUCKET = var.artifacts_bucket_name
-      ECS_CLUSTER_ARN             = aws_ecs_cluster.main.arn
-      RUNNER_TASK_DEFINITION_ARN  = aws_ecs_task_definition.runner.arn
-      RUNNER_SUBNET_IDS           = join(",", var.private_subnet_ids)
-      RUNNER_SECURITY_GROUP_ID    = var.runner_security_group_id
-      RUNNER_CONTAINER_NAME       = "runner"
-      MAX_ACTIVE_EXECUTIONS       = tostring(var.max_active_executions)
-      PRESIGNED_URL_TTL_SECONDS   = "300"
+      SUDOSOLVER_TABLE_NAME        = var.dynamodb_table_name
+      SUDOSOLVER_ARTIFACTS_BUCKET  = var.artifacts_bucket_name
+      ECS_CLUSTER_ARN              = aws_ecs_cluster.main.arn
+      RUNNER_TASK_DEFINITION_ARN   = aws_ecs_task_definition.runner.arn
+      RUNNER_SUBNET_IDS            = join(",", var.private_subnet_ids)
+      RUNNER_SECURITY_GROUP_ID     = var.runner_security_group_id
+      RUNNER_CONTAINER_NAME        = "runner"
+      MAX_ACTIVE_EXECUTIONS        = tostring(var.max_active_executions)
+      PRESIGNED_URL_TTL_SECONDS    = "300"
+      EXECUTION_QUEUE_URL          = var.execution_queue_url
+      CAPACITY_RETRY_DELAY_SECONDS = tostring(var.capacity_retry_delay_seconds)
     }
   }
 

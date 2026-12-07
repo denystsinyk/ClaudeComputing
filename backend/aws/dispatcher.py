@@ -24,6 +24,7 @@ from backend.jobs import failed_result
 from backend.ports import DispatchError
 
 MAX_INPUT_BYTES = 2_000_000
+MAX_SQS_DELAY_SECONDS = 900
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,11 @@ class DispatcherConfig:
     container_name: str = "runner"
     max_active_executions: int = 4
     presigned_ttl_seconds: int = 300
+    # When set, a job that finds no free execution slot is re-sent to this queue with a
+    # delay instead of being returned as a batch failure. A batch failure counts as a
+    # receive, so waiting for capacity would otherwise push the job into the DLQ.
+    execution_queue_url: str = ""
+    capacity_retry_delay_seconds: int = 20
 
     @classmethod
     def from_env(cls) -> DispatcherConfig:
@@ -57,6 +63,10 @@ class DispatcherConfig:
             container_name=os.environ.get("RUNNER_CONTAINER_NAME", "runner"),
             max_active_executions=int(os.environ.get("MAX_ACTIVE_EXECUTIONS", "4")),
             presigned_ttl_seconds=int(os.environ.get("PRESIGNED_URL_TTL_SECONDS", "300")),
+            execution_queue_url=os.environ.get("EXECUTION_QUEUE_URL", ""),
+            capacity_retry_delay_seconds=int(
+                os.environ.get("CAPACITY_RETRY_DELAY_SECONDS", "20")
+            ),
         )
 
 
@@ -99,6 +109,7 @@ class DispatcherService:
         capacity: ExecutionCapacityGuard,
         s3_client: Any,
         ecs_client: Any,
+        sqs_client: Any = None,
     ) -> None:
         self._config = config
         self._jobs = jobs
@@ -106,6 +117,7 @@ class DispatcherService:
         self._capacity = capacity
         self._s3 = s3_client
         self._ecs = ecs_client
+        self._sqs = sqs_client
 
     def handle_sqs_event(self, event: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
         failures: list[dict[str, str]] = []
@@ -150,14 +162,18 @@ class DispatcherService:
         if not self._capacity.acquire(job_id):
             latest = self._jobs.get(job_id)
             if latest and latest["status"] == "QUEUED":
+                requeued = self._requeue_with_delay(job_id)
                 log_event(
                     "dispatcher",
                     "capacity_deferred",
                     job_id=job_id,
                     user_id=user_id,
                     error_category="capacity_reached",
+                    requeued=requeued,
                 )
-                return True
+                # A re-sent copy carries the job forward, so acknowledge this delivery.
+                # Otherwise fall back to SQS redelivery after the visibility timeout.
+                return not requeued
             log_event("dispatcher", "skip_duplicate", job_id=job_id, user_id=user_id)
             return False
 
@@ -234,12 +250,33 @@ class DispatcherService:
         return False
 
 
+    def _requeue_with_delay(self, job_id: str) -> bool:
+        """Re-send a capacity-deferred job so waiting does not consume SQS receives.
+
+        Duplicate copies are harmless: only a QUEUED job can acquire a slot and start.
+        The finalizer's stale-queued sweep bounds how long a job can keep waiting.
+        """
+        if self._sqs is None or not self._config.execution_queue_url:
+            return False
+        delay = max(0, min(self._config.capacity_retry_delay_seconds, MAX_SQS_DELAY_SECONDS))
+        try:
+            self._sqs.send_message(
+                QueueUrl=self._config.execution_queue_url,
+                MessageBody=json.dumps({"jobId": job_id}, separators=(",", ":")),
+                DelaySeconds=delay,
+            )
+        except (BotoCoreError, ClientError):
+            return False
+        return True
+
+
 def _build_service() -> DispatcherService:
     config = DispatcherConfig.from_env()
     dynamodb_resource = boto3.resource("dynamodb")
     dynamodb_client = boto3.client("dynamodb")
     s3_client = boto3.client("s3")
     ecs_client = boto3.client("ecs")
+    sqs_client = boto3.client("sqs")
     table = dynamodb_resource.Table(config.table_name)
     jobs = DynamoJobRepository(table)
     submissions = DynamoSubmissionRepository(table, s3_client, config.artifacts_bucket)
@@ -247,7 +284,9 @@ def _build_service() -> DispatcherService:
     capacity = ExecutionCapacityGuard(
         dynamodb_client, config.table_name, config.max_active_executions
     )
-    return DispatcherService(config, jobs, lifecycle, capacity, s3_client, ecs_client)
+    return DispatcherService(
+        config, jobs, lifecycle, capacity, s3_client, ecs_client, sqs_client
+    )
 
 
 def lambda_handler(event: dict[str, Any], _context: object) -> dict[str, list[dict[str, str]]]:
