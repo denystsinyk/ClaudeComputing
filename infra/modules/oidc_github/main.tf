@@ -23,7 +23,12 @@ data "aws_iam_openid_connect_provider" "github" {
 
 locals {
   oidc_provider_arn = var.create_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
-  main_sub          = "repo:${var.github_repo}:ref:refs/heads/main"
+  # GitHub sends either the legacy subject (repo:<owner>/<repo>:...) or, for repos
+  # using immutable subjects, repo:<owner>@<id>/<repo>@<id>:... Trust both for main.
+  main_subs = compact([
+    "repo:${var.github_repo}:ref:refs/heads/main",
+    var.github_oidc_subject_prefix == "" ? "" : "${var.github_oidc_subject_prefix}:ref:refs/heads/main",
+  ])
 }
 
 resource "aws_iam_role" "ecr_push" {
@@ -39,7 +44,7 @@ resource "aws_iam_role" "ecr_push" {
         Condition = {
           StringEquals = {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-            "token.actions.githubusercontent.com:sub" = local.main_sub
+            "token.actions.githubusercontent.com:sub" = local.main_subs
           }
         }
       }
@@ -88,7 +93,7 @@ resource "aws_iam_role" "deploy" {
         Condition = {
           StringEquals = {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-            "token.actions.githubusercontent.com:sub" = local.main_sub
+            "token.actions.githubusercontent.com:sub" = local.main_subs
           }
         }
       }

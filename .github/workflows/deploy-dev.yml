@@ -83,6 +83,8 @@ jobs:
           RUNNER_IMAGE_TAG: ${{ inputs.runner_image_tag }}
           # Optional; keeps the budget in sync with local applies that set it in tfvars.
           TF_VAR_budget_alert_email: ${{ vars.BUDGET_ALERT_EMAIL || '' }}
+          # Set to false when the account already had a GitHub OIDC provider.
+          TF_VAR_create_oidc_provider: ${{ vars.CREATE_OIDC_PROVIDER || 'true' }}
 
       - name: Terraform Apply
         if: ${{ inputs.terraform_action == 'apply' }}
