@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from './App'
+import { api, ApiError, type ProblemSummary, type Workspace } from './api'
 
 vi.mock('monaco-vim', () => ({ initVimMode: vi.fn() }))
 
@@ -10,7 +11,11 @@ vi.mock('@monaco-editor/react', () => ({
   ),
 }))
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 it('loads a workspace, edits a file, saves it, and runs the current snapshot', async () => {
   const calls: Array<{ path: string; method: string; body?: unknown }> = []
@@ -116,4 +121,75 @@ it('lets learners select a second catalog problem without provider settings', as
     '/api/problems/cache/workspace',
     '/api/problems/cache/submissions',
   ])
+})
+
+async function openWorkspace() {
+  const problem: ProblemSummary = { id: 'task-store', title: 'Task Store', difficulty: 'easy', estimatedMinutes: 25, language: 'python' }
+  const files = { 'task.py': 'old' }
+  vi.spyOn(api, 'problems').mockResolvedValue({ problems: [problem] })
+  vi.spyOn(api, 'problem').mockResolvedValue({ ...problem, instructions: 'Starter', files, visibleTests: {} })
+  const workspace = vi.spyOn(api, 'workspace').mockResolvedValue({ files, revision: 0, updatedAt: null })
+  vi.spyOn(api, 'submissions').mockResolvedValue({ submissions: [] })
+
+  render(<App />)
+  fireEvent.change(screen.getByLabelText('Local bearer token'), { target: { value: 'secret' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  const editor = await screen.findByRole('textbox', { name: 'Code' })
+  vi.useFakeTimers()
+  return { editor, workspace }
+}
+
+it('debounces autosave and saves newer edits with the returned revision', async () => {
+  const { editor } = await openWorkspace()
+  let completeFirstSave!: (workspace: Workspace) => void
+  const firstSave = new Promise<Workspace>((resolve) => { completeFirstSave = resolve })
+  const save = vi.spyOn(api, 'save')
+    .mockReturnValueOnce(firstSave)
+    .mockResolvedValueOnce({ files: { 'task.py': 'latest' }, revision: 2, updatedAt: null })
+
+  fireEvent.change(editor, { target: { value: 'first edit' } })
+  await act(() => vi.advanceTimersByTimeAsync(500))
+  fireEvent.change(editor, { target: { value: 'second edit' } })
+  await act(() => vi.advanceTimersByTimeAsync(500))
+  expect(save).not.toHaveBeenCalled()
+  await act(() => vi.advanceTimersByTimeAsync(250))
+  expect(save).toHaveBeenCalledWith('secret', 'task-store', { 'task.py': 'second edit' }, 0)
+  expect(screen.getByTestId('save-state')).toHaveTextContent('Saving…')
+
+  fireEvent.change(editor, { target: { value: 'latest' } })
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(save).toHaveBeenCalledTimes(1)
+  expect(screen.getByLabelText('Problem')).toBeDisabled()
+  await act(async () => {
+    completeFirstSave({ files: { 'task.py': 'second edit' }, revision: 1, updatedAt: null })
+  })
+  expect(editor).toHaveValue('latest')
+  expect(screen.getByTestId('save-state')).toHaveTextContent('Unsaved changes')
+  await act(() => vi.advanceTimersByTimeAsync(750))
+  expect(save).toHaveBeenNthCalledWith(2, 'secret', 'task-store', { 'task.py': 'latest' }, 1)
+  expect(screen.getByTestId('save-state')).toHaveTextContent('Saved · revision 2')
+  expect(screen.getByLabelText('Problem')).toBeEnabled()
+})
+
+it('keeps edits after a save conflict and resumes autosave after a reload', async () => {
+  const { editor, workspace } = await openWorkspace()
+  const save = vi.spyOn(api, 'save')
+    .mockRejectedValueOnce(new ApiError(409, 'workspace_conflict'))
+    .mockResolvedValueOnce({ files: { 'task.py': 'new edit' }, revision: 3, updatedAt: null })
+
+  fireEvent.change(editor, { target: { value: 'my edit' } })
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  expect(screen.getByRole('alert')).toHaveTextContent('Workspace changed elsewhere')
+  expect(editor).toHaveValue('my edit')
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  expect(save).toHaveBeenCalledTimes(1)
+
+  workspace.mockResolvedValueOnce({ files: { 'task.py': 'server changes' }, revision: 2, updatedAt: null })
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Reload workspace' })))
+  expect(editor).toHaveValue('server changes')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  fireEvent.change(editor, { target: { value: 'new edit' } })
+  await act(() => vi.advanceTimersByTimeAsync(750))
+  expect(save).toHaveBeenNthCalledWith(2, 'secret', 'task-store', { 'task.py': 'new edit' }, 2)
+  expect(screen.getByTestId('save-state')).toHaveTextContent('Saved · revision 3')
 })
