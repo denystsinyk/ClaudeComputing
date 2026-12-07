@@ -40,6 +40,7 @@ module "execution" {
   artifacts_bucket_name    = module.data.artifacts_bucket_name
   artifacts_bucket_arn     = module.data.artifacts_bucket_arn
   execution_queue_arn      = module.queues.execution_queue_arn
+  execution_dlq_arn        = module.queues.execution_dlq_arn
   private_subnet_ids       = module.networking.private_subnet_ids
   runner_security_group_id = module.networking.runner_security_group_id
   runner_image_tag         = var.runner_image_tag
@@ -65,6 +66,7 @@ module "api_auth" {
   artifacts_bucket_arn  = module.data.artifacts_bucket_arn
   execution_queue_url   = module.queues.execution_queue_url
   execution_queue_arn   = module.queues.execution_queue_arn
+  max_queued_jobs       = var.max_queued_jobs
   cors_allow_origins = [
     "https://${module.frontend.cloudfront_domain_name}",
     "http://127.0.0.1:5173",

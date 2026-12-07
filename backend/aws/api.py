@@ -70,6 +70,7 @@ class ApiConfig:
     user_pool_id: str
     client_id: str
     region: str
+    max_queued_jobs: int = 32
 
     @classmethod
     def from_env(cls) -> ApiConfig:
@@ -80,6 +81,7 @@ class ApiConfig:
             user_pool_id=os.environ["COGNITO_USER_POOL_ID"],
             client_id=os.environ["COGNITO_CLIENT_ID"],
             region=os.environ["AWS_REGION"],
+            max_queued_jobs=int(os.environ.get("MAX_QUEUED_JOBS", "32")),
         )
 
     @property
@@ -162,7 +164,7 @@ def build_adapters(config: ApiConfig) -> ApiAdapters:
     sqs_client = boto3.client("sqs")
     table = boto3.resource("dynamodb").Table(config.table_name)
     lifecycle = JobLifecycle(
-        DynamoJobRepository(table),
+        DynamoJobRepository(table, config.max_queued_jobs),
         DynamoSubmissionRepository(table, s3_client, config.artifacts_bucket),
     )
     return ApiAdapters(

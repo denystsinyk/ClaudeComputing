@@ -9,7 +9,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from backend.execution import JobLifecycle
-from backend.jobs import ActiveJobError, failed_result
+from backend.jobs import ActiveJobError, ExecutionQueueFull, failed_result
 from backend.ports import DispatchError, Dispatcher, IdentityVerifier, WorkspaceRepository
 from backend.problem_packages import (
     MAX_SOURCE_BYTES,
@@ -156,6 +156,8 @@ class Api:
                 self.jobs.create(job_id, user_id, package.id, mode, submission_id)
             except ActiveJobError as exc:
                 raise ApiError(409, "active_job_exists") from exc
+            except ExecutionQueueFull as exc:
+                raise ApiError(409, "execution_queue_full") from exc
             if submission_id is not None:
                 try:
                     self.submissions.create(submission_id, job_id, user_id, package.id, files)

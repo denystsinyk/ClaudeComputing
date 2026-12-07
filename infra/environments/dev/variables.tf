@@ -43,6 +43,16 @@ variable "max_active_executions" {
   default = 4
 }
 
+variable "max_queued_jobs" {
+  type    = number
+  default = 32
+
+  validation {
+    condition     = var.max_queued_jobs >= 1 && floor(var.max_queued_jobs) == var.max_queued_jobs
+    error_message = "max_queued_jobs must be a positive integer."
+  }
+}
+
 variable "force_destroy_buckets" {
   type    = bool
   default = true

@@ -69,10 +69,11 @@ class JobLifecycle:
                 result = failed_result(job_id, "submission_store_error", mode)
         return self.jobs.finish(job_id, result)
 
-    def fail_dispatch(self, job_id: str) -> None:
-        if self.start(job_id):
-            job = self.jobs.get(job_id)
-            self.finish(job_id, failed_result(job_id, "dispatch_unavailable", job["mode"]))
+    def fail_dispatch(self, job_id: str, code: str = "dispatch_unavailable") -> bool:
+        if not self.start(job_id):
+            return False
+        job = self.jobs.get(job_id)
+        return self.finish(job_id, failed_result(job_id, code, job["mode"]))
 
 
 class LocalDispatcher:

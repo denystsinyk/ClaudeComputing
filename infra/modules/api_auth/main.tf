@@ -157,6 +157,7 @@ resource "aws_lambda_function" "api" {
       SUDOSOLVER_TABLE_NAME       = var.dynamodb_table_name
       SUDOSOLVER_ARTIFACTS_BUCKET = var.artifacts_bucket_name
       EXECUTION_QUEUE_URL         = var.execution_queue_url
+      MAX_QUEUED_JOBS             = tostring(var.max_queued_jobs)
       COGNITO_USER_POOL_ID        = aws_cognito_user_pool.main.id
       COGNITO_CLIENT_ID           = aws_cognito_user_pool_client.spa.id
     }

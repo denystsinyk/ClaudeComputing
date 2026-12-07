@@ -362,6 +362,57 @@ def test_ecs_dispatch_failure_and_oom_and_stale_cleanup(aws_env: dict[str, Any])
     assert stale["result"]["error"] == {"code": "execution_timeout"}
 
 
+def test_dead_letter_fails_a_queued_submission_and_allows_a_retry(
+    aws_env: dict[str, Any],
+) -> None:
+    jobs = DynamoJobRepository(aws_env["table"], max_queued=1)
+    submissions = aws_env["submissions"]
+    capacity = aws_env["capacity"]
+    finalizer = aws_env["finalizer"]
+    jobs.create("lost-submit", "alice", "task-store", "submit", "submission-1")
+    submissions.create("submission-1", "lost-submit", "alice", "task-store", {"task.py": "pass"})
+    assert capacity.acquire("lost-submit")
+    event = {"Records": [{"messageId": "dead-letter", "body": '{"jobId":"lost-submit"}'}]}
+
+    assert finalizer.handle_event(event) == {"batchItemFailures": []}
+    assert finalizer.handle_event(event) == {"batchItemFailures": []}
+    assert jobs.get("lost-submit")["result"]["error"] == {"code": "queue_delivery_failed"}
+    assert submissions.list_for_user("alice", "task-store")[0]["status"] == "FAILED"
+    assert capacity.active_count() == 0
+    jobs.create("retry", "alice", "task-store")
+
+
+def test_scheduled_cleanup_recovers_only_expired_queued_jobs(aws_env: dict[str, Any]) -> None:
+    jobs = aws_env["jobs"]
+    table = aws_env["table"]
+    finalizer = aws_env["finalizer"]
+    jobs.create("expired-queue", "alice", "task-store")
+    jobs.create("fresh-queue", "bob", "task-store")
+    table.update_item(
+        Key={"PK": "JOB#expired-queue", "SK": "META"},
+        UpdateExpression="SET createdAt = :old",
+        ExpressionAttributeValues={":old": "2000-01-01T00:00:00.000+00:00"},
+    )
+
+    assert finalizer.handle_event({"detail-type": "Scheduled Event"}) == {
+        "status": "cleaned", "cleanedCount": 1,
+    }
+    assert jobs.get("expired-queue")["result"]["error"] == {"code": "queue_timeout"}
+    assert jobs.get("fresh-queue")["status"] == "QUEUED"
+
+
+def test_preexisting_queued_job_does_not_decrement_the_new_counter(aws_env: dict[str, Any]) -> None:
+    table = aws_env["table"]
+    jobs = DynamoJobRepository(table, max_queued=1)
+    table.put_item(Item={
+        "PK": "JOB#legacy", "SK": "META", "status": "QUEUED",
+    })
+    assert jobs.start("legacy")
+    assert not jobs.start("legacy")
+    jobs.create("new", "alice", "task-store")
+    assert jobs.start("new")
+
+
 def test_one_active_job_per_user_enforced(aws_env: dict[str, Any]) -> None:
     jobs: DynamoJobRepository = aws_env["jobs"]
     jobs.create("job-u1-a", "alice", "task-store", "run", None)

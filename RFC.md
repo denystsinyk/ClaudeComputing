@@ -111,7 +111,7 @@ All endpoints except `/health` require a valid Cognito JWT. Workspace, submissio
 | GET        | /jobs/{id}                 | Yes      | Poll execution status and results                     |
 | GET        | /problems/{id}/submissions | Yes      | List prior submission verdicts                        |
 
-Expected errors: 400 for malformed files, 401 for missing/invalid tokens, 404 for unknown problems or inaccessible jobs, and 409 for conflicting execution jobs or stale workspace writes.
+Expected errors: 400 for malformed files, 401 for missing/invalid tokens, 404 for unknown problems or inaccessible jobs, and 409 for conflicting execution jobs, a full global execution queue, or stale workspace writes.
 
 ## Problem authoring
 

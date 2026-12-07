@@ -271,6 +271,11 @@ resource "aws_iam_role_policy" "finalizer" {
         Resource = "${var.artifacts_bucket_arn}/jobs/*/results.json"
       },
       {
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+        Resource = var.execution_dlq_arn
+      },
+      {
         Effect = "Allow"
         Action = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:Scan"]
         Resource = [
@@ -299,10 +304,20 @@ resource "aws_lambda_function" "finalizer" {
       RUNNER_CONTAINER_NAME       = "runner"
       MAX_ACTIVE_EXECUTIONS       = tostring(var.max_active_executions)
       STALE_JOB_SECONDS           = tostring(var.stale_job_seconds)
+      STALE_QUEUED_JOB_SECONDS    = tostring(var.stale_queued_job_seconds)
     }
   }
 
   depends_on = [aws_cloudwatch_log_group.finalizer]
+}
+
+resource "aws_lambda_event_source_mapping" "execution_dead_letters" {
+  count                   = local.use_real_code ? 1 : 0
+  event_source_arn        = var.execution_dlq_arn
+  function_name           = aws_lambda_function.finalizer.arn
+  batch_size              = 5
+  function_response_types = ["ReportBatchItemFailures"]
+  depends_on              = [aws_iam_role_policy.finalizer]
 }
 
 resource "aws_cloudwatch_event_rule" "ecs_task_stopped" {
@@ -335,7 +350,7 @@ resource "aws_lambda_permission" "eventbridge_finalizer" {
 resource "aws_cloudwatch_event_rule" "stale_job_cleanup" {
   count               = var.enable_stale_job_cleanup ? 1 : 0
   name                = "${var.name_prefix}-stale-job-cleanup"
-  description         = "Periodically clean up stuck RUNNING jobs and release execution slots"
+  description         = "Periodically recover stuck queued and running jobs and release slots"
   schedule_expression = "rate(5 minutes)"
 }
 
