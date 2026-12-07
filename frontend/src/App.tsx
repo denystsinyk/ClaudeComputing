@@ -6,6 +6,7 @@ import { api, ApiError, type Files, type Job, type Problem, type ProblemSummary,
 import { configuredCognito, refreshSession, revokeSession, type CognitoConfig, type CognitoSession } from './cognito'
 
 const AUTOSAVE_DELAY_MS = 750
+const DIFFICULTY_RANK = new Map([['easy', 0], ['medium', 1], ['hard', 2]])
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError && error.code === 'workspace_conflict') {
@@ -53,6 +54,7 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
   const [testDrafts, setTestDrafts] = useState<Record<string, string>>({})
   const [revision, setRevision] = useState(0)
   const [activeFile, setActiveFile] = useState('')
+  const [vimEnabled, setVimEnabled] = useState(false)
   const [submissions, setSubmissions] = useState<Submission[]>([])
   const [job, setJob] = useState<Job | null>(null)
   const [pollingJobId, setPollingJobId] = useState<string | null>(null)
@@ -62,10 +64,16 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
   const saveInFlight = useRef(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const pageHeading = useRef<HTMLHeadingElement>(null)
 
+  const connected = Boolean(token)
   const problemId = problem?.id
   const dirty = Object.keys(files).some((name) => files[name] !== savedFiles[name])
   const editingTests = activeFile === USER_TEST_TAB
+
+  useEffect(() => {
+    if (connected) pageHeading.current?.focus()
+  }, [connected, problemId])
 
   async function loadProblem(currentToken: string, id: string) {
     setBusy(true)
@@ -101,9 +109,6 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
       const catalog = await api.problems(currentToken)
       setToken(currentToken)
       setProblems(catalog.problems)
-      if (catalog.problems.length) {
-        await loadProblem(currentToken, catalog.problems[0].id)
-      }
       return true
     } catch (cause) {
       setError(errorMessage(cause))
@@ -152,11 +157,20 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
   }
 
   async function refreshCatalog() {
+    setBusy(true)
+    setError('')
     try {
       setProblems((await api.problems(token)).problems)
     } catch (cause) {
       setError(errorMessage(cause))
+    } finally {
+      setBusy(false)
     }
+  }
+
+  function returnToCatalog() {
+    setError('')
+    setProblem(null)
   }
 
   const save = useCallback(async () => {
@@ -264,6 +278,12 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
     }
   }, [pollingJobId, problem, token])
 
+  const catalog = !problem ? [...problems].sort((left, right) => (
+    (DIFFICULTY_RANK.get(left.difficulty) ?? DIFFICULTY_RANK.size)
+    - (DIFFICULTY_RANK.get(right.difficulty) ?? DIFFICULTY_RANK.size)
+    || left.title.localeCompare(right.title)
+  )) : []
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -273,7 +293,7 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
         {token && <button type="button" className="text-button" onClick={disconnect} disabled={!!config && (busy || saving)}>{config ? 'Sign out' : 'Disconnect'}</button>}
       </header>
 
-      {!token ? (
+      {!connected ? (
         config ? <CognitoSignIn config={config} onSignIn={connectCognito} connectionError={error} /> : <main className="connect-panel">
           <h2>Connect to the local API</h2>
           <p>Start <code>make api-local</code>, then paste the bearer token printed in its terminal.</p>
@@ -284,34 +304,54 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
           </form>
           {error && <p role="alert" className="error">{error}</p>}
         </main>
+      ) : !problem ? (
+        <main className="catalog">
+          <div className="catalog-header">
+            <div>
+              <h2 ref={pageHeading} tabIndex={-1}>Problems</h2>
+              <p className="muted">Choose a Python interview problem to start or resume.</p>
+            </div>
+            <div className="catalog-actions">
+              <button type="button" className="text-button" onClick={refreshCatalog} disabled={busy}>Refresh problems</button>
+              <button type="button" disabled>Generate</button>
+            </div>
+          </div>
+          {sessionError && <p role="alert" className="error">{sessionError}</p>}
+          {error && <p role="alert" className="error">{error}</p>}
+          {busy && <p role="status" className="muted">Loading…</p>}
+          {catalog.length > 0 ? (
+            <ul className="catalog-list" aria-label="Available problems">
+              {catalog.map((item) => (
+                <li key={item.id}>
+                  <button type="button" className="catalog-problem secondary" disabled={busy} onClick={() => loadProblem(token, item.id)}>
+                    <span>{item.title}</span>
+                    <span className="metadata">{item.difficulty} · {item.estimatedMinutes} min · Python</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : !busy && !error && <p className="muted">No problems available.</p>}
+        </main>
       ) : (
         <main className="workspace">
           <aside className="problem-panel">
-            <button type="button" className="text-button" onClick={refreshCatalog}>Refresh problems</button>
-            <label htmlFor="problem-select">Problem</label>
-            <select id="problem-select" value={problem?.id ?? ''} disabled={busy || !!pollingJobId || dirty || saving} onChange={(event) => loadProblem(token, event.target.value)}>
-              {problems.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-            </select>
-            {problem ? (
-              <>
-                <p className="metadata">{problem.difficulty} · {problem.estimatedMinutes} min · Python</p>
-                <h2>Instructions</h2>
-                <div className="instructions"><ReactMarkdown>{problem.instructions}</ReactMarkdown></div>
-                <details>
-                  <summary>Visible tests</summary>
-                  {Object.entries(problem.visibleTests).map(([name, source]) => (
-                    <section key={name}>
-                      <h3>{name}</h3>
-                      <pre>{source}</pre>
-                    </section>
-                  ))}
-                </details>
-              </>
-            ) : <p>No problems available.</p>}
+            <button type="button" className="text-button back-to-problems" onClick={returnToCatalog} disabled={busy || !!pollingJobId || dirty || saving}>Back to problems</button>
+            <h2 ref={pageHeading} tabIndex={-1}>{problem.title}</h2>
+            <p className="metadata">{problem.difficulty} · {problem.estimatedMinutes} min · Python</p>
+            <div className="instructions"><ReactMarkdown>{problem.instructions}</ReactMarkdown></div>
+            <details>
+              <summary>Visible tests</summary>
+              {Object.entries(problem.visibleTests).map(([name, source]) => (
+                <section key={name}>
+                  <h3>{name}</h3>
+                  <pre>{source}</pre>
+                </section>
+              ))}
+            </details>
           </aside>
 
           <section className="editor-panel" aria-label="Code workspace">
-            {problem && activeFile ? (
+            {activeFile ? (
               <>
                 <div className="file-tabs" role="tablist" aria-label="Editable files">
                   {Object.keys(files).map((name) => (
@@ -323,6 +363,8 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
                 <CodeEditor
                   path={editingTests ? `${problem.id}/My tests.py` : activeFile}
                   value={editingTests ? testDrafts[problem.id] ?? '' : files[activeFile]}
+                  vimEnabled={vimEnabled}
+                  onVimChange={setVimEnabled}
                   onChange={editingTests
                     ? (value) => setTestDrafts((current) => ({ ...current, [problem.id]: value }))
                     : (value) => setFiles((current) => ({ ...current, [activeFile]: value }))}
@@ -335,7 +377,7 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
                   <button type="button" onClick={() => start('submit')} disabled={busy || !!pollingJobId}>Submit</button>
                 </div>
               </>
-            ) : <p className="empty-state">Choose a problem to begin.</p>}
+            ) : <p className="empty-state">This workspace has no editable files.</p>}
             {saveError && <p role="alert" className="error">{saveError}</p>}
             {sessionError && <p role="alert" className="error">{sessionError}</p>}
             {error && <p role="alert" className="error">{error}</p>}
