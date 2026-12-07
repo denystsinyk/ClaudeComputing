@@ -1,6 +1,6 @@
 # SudoSolver Architecture
 
-> **Status:** Planned MVP for CS 1660 / 2060. This document describes the target design; components may not be implemented yet.
+> **Status:** Catalog-only MVP for CS 1660 / 2060. Problems are team-authored; there is no problem generation. Most of this design is implemented; check the code before assuming a detail exists.
 
 ## Overview
 
@@ -24,7 +24,7 @@ flowchart TD
     Finalize --> Files
 ```
 
-The browser polls `GET /jobs/{id}` for asynchronous generation and execution results. The diagram intentionally omits some IAM, networking, and deployment details.
+The browser polls `GET /jobs/{id}` for asynchronous execution results. The diagram intentionally omits some IAM, networking, and deployment details.
 
 ## Components
 
@@ -64,14 +64,14 @@ docs/                   API contracts and implementation notes
 .github/workflows/      CI/CD
 ```
 
-**Local-first workflow:** Run the frontend and API locally, mock AWS-facing adapters where practical, and execute test jobs in a local Docker container. Use AWS to validate the end-to-end asynchronous flow. Keep provider/model generation logic independently testable.
+**Local-first workflow:** Run the frontend and API locally, mock AWS-facing adapters where practical, and execute test jobs in a local Docker container. Use AWS to validate the end-to-end asynchronous flow.
 
 ## Security and scope
 
 - Derive user identity from verified Cognito tokens; check ownership on every private resource.
 - Never send hidden tests, reference solutions, or privileged AWS credentials to the browser.
 - Use least-privilege IAM, private S3 objects, per-job presigned URLs, and resource/time limits for execution.
-- Treat generated files and submitted Python as untrusted input. A Fargate task with a trusted runner is **not** a hardened sandbox by itself; do not claim safety against arbitrary hostile code.
+- Treat submitted Python, including learner-written tests, as untrusted input. A Fargate task with a trusted runner is **not** a hardened sandbox by itself; do not claim safety against arbitrary hostile code.
 - Enforce global queue/runner capacity; handle duplicate messages, failed/stuck jobs, and retries safely.
 
 **Out of scope for MVP:** learner-driven problem generation, languages beyond Python, external Python packages, a full terminal, public registration, multi-round interviews, AI code review, and production-grade hostile-code isolation.

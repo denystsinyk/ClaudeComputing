@@ -16,7 +16,6 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = [
     "backend/tests",
-    "services/generator/tests",
     "services/runner/tests",
 ]
 pythonpath = [
@@ -36,6 +35,4 @@ ignore = ["B904"]
 [tool.ruff.lint.per-file-ignores]
 "backend/*.py" = ["B", "I"]
 "backend/tests/test_api.py" = ["B", "I"]
-"backend/tests/test_generation_api.py" = ["B", "I", "F401"]
-"backend/generated_packages.py" = ["B", "I", "F401"]
 "services/**" = ["B", "I"]
