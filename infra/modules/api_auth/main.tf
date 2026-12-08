@@ -189,7 +189,7 @@ resource "aws_apigatewayv2_api" "http" {
 
   cors_configuration {
     allow_origins = var.cors_allow_origins
-    allow_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    allow_methods = ["GET", "POST", "PUT", "OPTIONS"]
     allow_headers = ["Authorization", "Content-Type"]
     max_age       = 3600
   }
@@ -221,12 +221,23 @@ resource "aws_apigatewayv2_route" "health" {
   target             = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
+# One route per method the API serves, not ANY: an ANY route also matches CORS
+# preflight OPTIONS requests, which carry no token, so the JWT authorizer rejected
+# them with 401 and browsers blocked every authenticated call. With no OPTIONS
+# route, API Gateway answers preflights from cors_configuration.
 resource "aws_apigatewayv2_route" "authenticated_proxy" {
+  for_each = toset(["GET", "PUT", "POST"])
+
   api_id             = aws_apigatewayv2_api.http.id
-  route_key          = "ANY /{proxy+}"
+  route_key          = "${each.key} /{proxy+}"
   authorization_type = "JWT"
   authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
   target             = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+moved {
+  from = aws_apigatewayv2_route.authenticated_proxy
+  to   = aws_apigatewayv2_route.authenticated_proxy["GET"]
 }
 
 resource "aws_cloudwatch_log_group" "api_access" {
