@@ -183,5 +183,7 @@ Run `make help` to see the available development commands.
 - The [frontend guide](frontend/README.md) covers the local React and Monaco UI.
 - The [infrastructure guide](infra/README.md) documents Terraform state
   bootstrapping, AWS deployment, and tearing down to save credits.
+- The [load-test guide](docs/load-test.md) covers authenticated API traffic,
+  concurrent execution jobs, and reports for the course submission.
 - [`docs/local-to-aws.md`](docs/local-to-aws.md) maps the local adapters to their
   AWS counterparts.
