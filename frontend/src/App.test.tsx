@@ -12,6 +12,7 @@ vi.mock('@monaco-editor/react', () => ({
 }))
 
 afterEach(() => {
+  window.localStorage.clear()
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -320,4 +321,19 @@ it('keeps edits after a save conflict and resumes autosave after a reload', asyn
   await act(() => vi.advanceTimersByTimeAsync(750))
   expect(save).toHaveBeenNthCalledWith(2, 'secret', 'task-store', { 'task.py': 'new edit' }, 2)
   expect(screen.getByTestId('save-state')).toHaveTextContent('Saved · revision 3')
+})
+
+it('renders resizable split handles for all three workspace panes', async () => {
+  await openWorkspace()
+  const vertical = screen.getByRole('separator', { name: 'Resize problem and workspace panels' })
+  const horizontal = screen.getByRole('separator', { name: 'Resize editor and output panels' })
+
+  expect(screen.getByRole('main')).toHaveStyle('--problem-width: 31%')
+  expect(screen.getByRole('region', { name: 'Code workspace' })).toHaveStyle('--editor-height: 60%')
+
+  fireEvent.keyDown(vertical, { key: 'ArrowRight' })
+  fireEvent.keyDown(horizontal, { key: 'ArrowDown' })
+
+  expect(screen.getByRole('main')).toHaveStyle('--problem-width: 33%')
+  expect(screen.getByRole('region', { name: 'Code workspace' })).toHaveStyle('--editor-height: 62%')
 })
