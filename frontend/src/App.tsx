@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import CognitoSignIn from './CognitoSignIn'
 import CodeEditor from './CodeEditor'
 import ReactMarkdown from 'react-markdown'
 import { api, ApiError, type Files, type Job, type Problem, type ProblemSummary, type Submission } from './api'
 import { configuredCognito, refreshSession, revokeSession, type CognitoConfig, type CognitoSession } from './cognito'
+import { SplitHandle, useSplitLayout } from './SplitPane'
 
 const AUTOSAVE_DELAY_MS = 750
 const DIFFICULTY_RANK = new Map([['easy', 0], ['medium', 1], ['hard', 2]])
@@ -76,6 +77,10 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const pageHeading = useRef<HTMLHeadingElement>(null)
+  const workspaceRef = useRef<HTMLElement>(null)
+  const editorPanelRef = useRef<HTMLElement>(null)
+  const [resizing, setResizing] = useState(false)
+  const split = useSplitLayout()
 
   const connected = Boolean(token)
   const problemId = problem?.id
@@ -343,7 +348,12 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
           ) : !busy && !error && <p className="muted">No problems available.</p>}
         </main>
       ) : (
-        <main className="workspace">
+        <main
+          ref={workspaceRef}
+          className="workspace"
+          data-resizing={resizing ? 'true' : undefined}
+          style={{ '--problem-width': `${split.problemPct}%` } as CSSProperties}
+        >
           <aside className="problem-panel">
             <button type="button" className="text-button back-to-problems" onClick={returnToCatalog} disabled={busy || !!pollingJobId || dirty || saving}>Back to problems</button>
             <h2 ref={pageHeading} tabIndex={-1}>{problem.title}</h2>
@@ -360,38 +370,74 @@ function EditorSession({ config, onSignOut }: { config: CognitoConfig | null; on
             </details>
           </aside>
 
-          <section className="editor-panel" aria-label="Code workspace">
-            {activeFile ? (
-              <>
-                <div className="file-tabs" role="tablist" aria-label="Editable files">
-                  {Object.keys(files).map((name) => (
-                    <button key={name} type="button" role="tab" aria-selected={activeFile === name} onClick={() => setActiveFile(name)}>{name}</button>
-                  ))}
-                  <button type="button" role="tab" aria-selected={editingTests} onClick={() => setActiveFile(USER_TEST_TAB)}>{USER_TEST_TAB}</button>
+          <SplitHandle
+            orientation="vertical"
+            label="Resize problem and workspace panels"
+            value={split.problemPct}
+            min={split.problemBounds.min}
+            max={split.problemBounds.max}
+            containerRef={workspaceRef}
+            onChange={split.setProblemPct}
+            onReset={split.resetProblemPct}
+            onDragStateChange={setResizing}
+          />
+
+          <section
+            ref={editorPanelRef}
+            className="editor-panel"
+            aria-label="Code workspace"
+            style={{ '--editor-height': `${split.editorPct}%` } as CSSProperties}
+          >
+            <div className="editor-section">
+              {activeFile ? (
+                <>
+                  <div className="file-tabs" role="tablist" aria-label="Editable files">
+                    {Object.keys(files).map((name) => (
+                      <button key={name} type="button" role="tab" aria-selected={activeFile === name} onClick={() => setActiveFile(name)}>{name}</button>
+                    ))}
+                    <button type="button" role="tab" aria-selected={editingTests} onClick={() => setActiveFile(USER_TEST_TAB)}>{USER_TEST_TAB}</button>
+                  </div>
+                  {editingTests && <p className="test-draft-note">Write pytest functions named <code>test_*</code>. Run Tests includes this draft, which is kept until you reload the page.</p>}
+                  <CodeEditor
+                    path={editingTests ? `${problem.id}/My tests.py` : activeFile}
+                    value={editingTests ? testDrafts[problem.id] ?? '' : files[activeFile]}
+                    vimEnabled={vimEnabled}
+                    onVimChange={setVimEnabled}
+                    onChange={editingTests
+                      ? (value) => setTestDrafts((current) => ({ ...current, [problem.id]: value }))
+                      : (value) => setFiles((current) => ({ ...current, [activeFile]: value }))}
+                  />
+                  <div className="toolbar">
+                    <span className="save-state" data-testid="save-state" aria-live="polite">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : `Saved · revision ${revision}`}</span>
+                    <button type="button" className="secondary" onClick={reloadWorkspace} disabled={busy || saving}>Reload workspace</button>
+                    <button type="button" className="secondary" onClick={save} disabled={busy || saving || !dirty}>Save</button>
+                    <button type="button" onClick={() => start('run')} disabled={busy || !!pollingJobId}>Run Tests</button>
+                    <button type="button" onClick={() => start('submit')} disabled={busy || !!pollingJobId}>Submit</button>
+                  </div>
+                </>
+              ) : <p className="empty-state">This workspace has no editable files.</p>}
+              {(saveError || sessionError || error || notice) && (
+                <div className="editor-alerts">
+                  {saveError && <p role="alert" className="error">{saveError}</p>}
+                  {sessionError && <p role="alert" className="error">{sessionError}</p>}
+                  {error && <p role="alert" className="error">{error}</p>}
+                  {notice && <p role="status" className="notice">{notice}</p>}
                 </div>
-                {editingTests && <p className="test-draft-note">Write pytest functions named <code>test_*</code>. Run Tests includes this draft, which is kept until you reload the page.</p>}
-                <CodeEditor
-                  path={editingTests ? `${problem.id}/My tests.py` : activeFile}
-                  value={editingTests ? testDrafts[problem.id] ?? '' : files[activeFile]}
-                  vimEnabled={vimEnabled}
-                  onVimChange={setVimEnabled}
-                  onChange={editingTests
-                    ? (value) => setTestDrafts((current) => ({ ...current, [problem.id]: value }))
-                    : (value) => setFiles((current) => ({ ...current, [activeFile]: value }))}
-                />
-                <div className="toolbar">
-                  <span className="save-state" data-testid="save-state" aria-live="polite">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : `Saved · revision ${revision}`}</span>
-                  <button type="button" className="secondary" onClick={reloadWorkspace} disabled={busy || saving}>Reload workspace</button>
-                  <button type="button" className="secondary" onClick={save} disabled={busy || saving || !dirty}>Save</button>
-                  <button type="button" onClick={() => start('run')} disabled={busy || !!pollingJobId}>Run Tests</button>
-                  <button type="button" onClick={() => start('submit')} disabled={busy || !!pollingJobId}>Submit</button>
-                </div>
-              </>
-            ) : <p className="empty-state">This workspace has no editable files.</p>}
-            {saveError && <p role="alert" className="error">{saveError}</p>}
-            {sessionError && <p role="alert" className="error">{sessionError}</p>}
-            {error && <p role="alert" className="error">{error}</p>}
-            {notice && <p role="status" className="notice">{notice}</p>}
+              )}
+            </div>
+
+            <SplitHandle
+              orientation="horizontal"
+              label="Resize editor and output panels"
+              value={split.editorPct}
+              min={split.editorBounds.min}
+              max={split.editorBounds.max}
+              containerRef={editorPanelRef}
+              onChange={split.setEditorPct}
+              onReset={split.resetEditorPct}
+              onDragStateChange={setResizing}
+            />
+
             <div className="output-panel">
               <section aria-label="Latest job result" className={`result-section result-section--${resultTone(job)}`}>
                 <h2>Latest result</h2>

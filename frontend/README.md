@@ -36,6 +36,9 @@ The toggle applies across file tabs and resets to off when the page reloads.
 Workspace edits autosave to the API after a short pause. Use **Save** to save
 immediately or retry a failed save. If another session saved a newer revision,
 **Reload workspace** discards local edits and loads the server copy.
+On desktop viewports, drag the vertical or horizontal dividers (or use arrow
+keys on them, and double-click to reset) to resize the problem, editor, and
+results panes independently.
 
 ## Deployed sign-in
 
