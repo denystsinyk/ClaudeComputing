@@ -2,6 +2,13 @@
 
 ## Claude Computing: SudoSolver
 
+**Group name:** Claude Computing
+
+**Project name:** SudoSolver
+
+**Approved project scope:** The SudoSolver application and AWS architecture in
+our instructor-approved [RFC](RFC.md).
+
 SudoSolver is an invite-only, browser-based platform for practicing **practical
 software engineering interview problems**, the kind that go beyond
 LeetCode-style algorithms. Instead of reversing a linked list, you implement a
@@ -18,8 +25,8 @@ Software engineering interviews now often ask candidates to work in a small,
 realistic codebase: debug it, extend it, or build a component under real-world
 constraints. SudoSolver offers a catalog of exactly these exercises. The workload
 fits the cloud well. Code execution is bursty, so each run gets its own
-short-lived Fargate container, and most of the stack sits idle (and nearly free)
-when nobody is practicing.
+short-lived Fargate container. The API uses Lambda, and execution containers run
+only when jobs are dispatched.
 
 ### Features
 
@@ -44,12 +51,12 @@ when nobody is practicing.
 
 ## Team
 
-| Name | Pitt username | GitHub | Owns |
+| Name | Pitt email | GitHub | Owns |
 | --- | --- | --- | --- |
-| Denys Tsinyk | det82 | [denystsinyk](https://github.com/denystsinyk) | Frontend & browser IDE |
-| Sean Milliken | sem402 | [sean-milliken](https://github.com/sean-milliken) | Application API, authentication & data |
-| Jayden Kelly | jak678 | [jkelly924](https://github.com/jkelly924) | Code execution, Terraform & CI/CD |
-| Liam Brem | leb253 | [liambrem](https://github.com/liambrem) | Problem package validation |
+| Denys Tsinyk | det82@pitt.edu | [denystsinyk](https://github.com/denystsinyk) | Frontend & browser IDE |
+| Sean Milliken | sem402@pitt.edu | [sean-milliken](https://github.com/sean-milliken) | Application API, authentication & data |
+| Jayden Kelly | jak678@pitt.edu | [jkelly924](https://github.com/jkelly924) | Code execution, Terraform & CI/CD |
+| Liam Brem | leb253@pitt.edu | [liambrem](https://github.com/liambrem) | Problem package validation |
 
 ### Responsibilities
 
@@ -72,17 +79,42 @@ when nobody is practicing.
   fails and the reference passes (`make validate-problem`), and the catalog
   publisher (`backend/publish_catalog.py`).
 
-## Architecture
+## Code and infrastructure repositories
+
+All project code and infrastructure as code (IaC) are in one repository:
+**[denystsinyk/ClaudeComputing](https://github.com/denystsinyk/ClaudeComputing)**.
+
+| Component | Repository location |
+| --- | --- |
+| React/Monaco frontend | [frontend/](https://github.com/denystsinyk/ClaudeComputing/tree/main/frontend) |
+| Application API, AWS adapters, and load-test driver | [backend/](https://github.com/denystsinyk/ClaudeComputing/tree/main/backend) |
+| Containerized Python/pytest runner | [services/runner/](https://github.com/denystsinyk/ClaudeComputing/tree/main/services/runner) |
+| Terraform infrastructure and deployment scripts | [infra/](https://github.com/denystsinyk/ClaudeComputing/tree/main/infra) |
+| GitHub Actions CI/CD | [.github/workflows/](https://github.com/denystsinyk/ClaudeComputing/tree/main/.github/workflows) |
+| Team-authored problem packages | [examples/](https://github.com/denystsinyk/ClaudeComputing/tree/main/examples) |
+
+**Grading access:** Give GitHub user `dansc0de` access to this repository before
+submission. If any project code or IaC moves to another repository, list its URL
+here and give `dansc0de` access there too.
+
+## Deployed AWS architecture
+
+The deployed application follows the approved SudoSolver architecture below.
 
 ```mermaid
 flowchart TD
-    Browser[React + Monaco browser IDE] -->|Cognito JWT| API[API Gateway + API Lambda]
-    Browser -. hosted via .-> Web[CloudFront + private S3]
-    API <--> DB[(DynamoDB: metadata, jobs, ownership)]
+    Browser[React + Monaco browser IDE] -->|Load static assets over HTTPS| CDN[CloudFront]
+    CDN -->|Origin Access Control| Web[(Private S3: frontend)]
+    Browser -->|Sign in| Auth[Cognito user pool]
+    Auth -->|JWT access token| Browser
+    Browser -->|Authenticated requests and job polling| Gateway[API Gateway: Cognito JWT authorizer]
+    Gateway --> API[API Lambda]
+    API <--> DB[(DynamoDB: workspaces, jobs, submissions, capacity)]
     API <--> Files[(Private S3: problems, code, results)]
     API --> ExecQ[SQS: execution]
     ExecQ --> Dispatch[Dispatcher Lambda]
     Dispatch --> Runner[ECS/Fargate: one task per run]
+    ECR[ECR: runner image] -.->|Image pull| Runner
     Runner <-->|Job-scoped presigned URLs| Files
     Runner --> Events[EventBridge: task stopped]
     Events --> Finalize[Finalizer Lambda]
@@ -90,13 +122,25 @@ flowchart TD
     Finalize --> Files
 ```
 
-**How a submission flows:** The browser sends the user's files to
-`POST /problems/{id}/submit`. The API Lambda checks ownership and capacity,
-stores a snapshot in S3, creates a `QUEUED` job in DynamoDB, and queues it on
-SQS. The dispatcher launches a one-off Fargate task, which runs the code against
-the hidden tests under time and resource limits and uploads the results. When
-the task stops, EventBridge triggers the finalizer, which records the verdict.
-Meanwhile the browser polls `GET /jobs/{id}`.
+**Request flow:**
+
+1. CloudFront serves the React app from private S3. The user signs in through
+   Cognito, and the browser sends the resulting JWT with API requests. API
+   Gateway validates the token before invoking the API Lambda.
+2. The API returns the shared problem catalog and checks the verified user's
+   ownership when loading or saving private workspaces and submission history.
+   Workspace files live in S3, with revision-controlled pointers in DynamoDB.
+3. **Run Tests** sends files to `POST /problems/{id}/run`; **Submit** sends them
+   to `POST /problems/{id}/submit`. The API checks capacity, stores job inputs in
+   private S3, creates a `QUEUED` job in DynamoDB, and sends its ID to SQS.
+   Submissions also receive an immutable code snapshot and history record.
+4. The dispatcher Lambda starts a Fargate task using the runner image from ECR.
+   The runner downloads its job through a scoped presigned URL, executes Python
+   and pytest under resource/time limits, and uploads the result to private S3.
+5. An ECS task-stopped event reaches the finalizer through EventBridge. The
+   finalizer records the result and releases execution capacity in DynamoDB.
+   The browser polls `GET /jobs/{id}` and displays the result. Hidden-test
+   submissions expose only a verdict and summary, without private test details.
 
 ### AWS services
 
@@ -112,9 +156,41 @@ Meanwhile the browser polls `GET /jobs/{id}`.
 | ECS on Fargate | One short-lived, isolated container per code execution |
 | ECR | Stores the pinned Python/pytest runner image |
 | EventBridge | Routes ECS task-stopped events to the finalizer |
+| CloudWatch Logs | API access logs and Lambda/runner logs for diagnosing requests and jobs |
+
+SQS includes a dead-letter queue, and a scheduled EventBridge rule invokes
+cleanup for stale jobs. The dispatcher and finalizer use guarded DynamoDB
+updates to tolerate duplicate delivery and enforce execution limits. Networking,
+IAM, storage, queues, compute, and these recovery rules are defined in Terraform.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design and
 [RFC.md](RFC.md) for the project proposal, data model, API, and security notes.
+
+## Demo and load-test deliverables
+
+The recorded demonstration must show the **deployed AWS application** running
+end to end: sign in, choose a problem, edit and save multiple files, run tests,
+submit against hidden tests, and reopen saved work and submission history.
+Include the recording beside this README in the submission ZIP as **`demo.mp4`**
+or **`demo.mov`**. If demonstrating in person, the assignment permits omitting
+the recording. The recording is a separate deliverable; it is not included in
+this repository.
+
+Run the authenticated read-traffic and concurrent execution scenarios in the
+[load-test guide](docs/load-test.md) against the deployed API. Include their
+actual `report.md` and `summary.json` outputs in a `load-test/` directory in the
+submission ZIP, with a short interpretation of latency, throughput, failures,
+and execution queueing. Record the deployed version, AWS region, and capacity
+limits alongside the results.
+
+**Before submitting one ZIP per group:**
+
+- Include this completed `README.md`, with the group, all members' Pitt emails,
+  architecture diagram, component descriptions, and repository links.
+- Include `demo.mp4` or `demo.mov`, unless demonstrating in person.
+- Include the measured load-test reports and interpretation.
+- Confirm `dansc0de` can open every project repository listed above.
+- Exclude credentials, access tokens, `.env` files, and Terraform state.
 
 ## Repository structure
 
@@ -136,8 +212,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design and
 
 ### Prerequisites
 
-- Python 3 and [uv](https://docs.astral.sh/uv/)
-- Node.js and npm
+- Python 3.12+ and [uv](https://docs.astral.sh/uv/)
+- Node.js 22 and npm (matching CI)
 - Docker (required to run and submit code locally)
 - Terraform and the AWS CLI (only for deploying)
 
@@ -153,7 +229,7 @@ In a second terminal, start the frontend:
 
 ```sh
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -163,10 +239,10 @@ Open the URL Vite prints and paste the local bearer token printed by
 ### Tests and checks
 
 ```sh
-uv run pytest                 # backend and runner tests
-uv run ruff check .           # Python lint
-cd frontend && npm test       # frontend tests
-cd frontend && npm run build  # type-check and build
+uv run pytest                    # backend and runner tests
+uv run ruff check .              # Python lint
+npm --prefix frontend test       # frontend tests
+npm --prefix frontend run build  # type-check and build
 ```
 
 ## Guides
